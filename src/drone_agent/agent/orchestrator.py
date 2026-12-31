@@ -16,6 +16,7 @@ from src.drone_agent.agent.safety import (
 )
 from src.drone_agent.agent.state import MissionState, MissionStateManager, MissionStatus
 from src.drone_agent.agent.tool_registry import PreparedToolCall, ToolRegistry
+from src.drone_agent.agent.tools.telemetry import register_telemetry_tool
 
 
 class MissionOrchestrationError(RuntimeError):
@@ -52,9 +53,17 @@ class MissionOrchestrator:
         safety_policy: SafetyPolicy | None = None,
     ) -> None:
         self.planner = planner or MissionPlanner()
-        self.registry = registry or ToolRegistry()
+        if registry is None:
+            self.registry = ToolRegistry()
+            register_telemetry_tool(self.registry)
+        else:
+            self.registry = registry
         self.state_manager = state_manager or MissionStateManager()
         self.safety_policy = safety_policy or SafetyPolicy()
+
+    def available_tools(self) -> list[dict[str, str]]:
+        """Return the explicitly registered tools available to this agent."""
+        return self.registry.available_tools()
 
     def submit(
         self,
