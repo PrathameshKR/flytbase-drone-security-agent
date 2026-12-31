@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.drone_agent.agent.mission_planner import MissionTool
 from src.drone_agent.agent.tool_registry import ToolRegistry
@@ -142,10 +142,15 @@ def analyze_security_events(
 
             if zone.alert_on_entry:
                 previous_inside: bool | None = None
+                previous_timestamp: datetime | None = None
                 for item in track_items:
                     current_inside = _inside_polygon(
                         _centroid(item.bbox_xyxy), zone.polygon
                     )
+                    if previous_timestamp is not None:
+                        gap = (item.timestamp - previous_timestamp).total_seconds()
+                        if gap > args.max_observation_gap_seconds:
+                            previous_inside = None
                     if previous_inside is False and current_inside:
                         events.append({
                             "event_type": "restricted_zone_entry",
@@ -163,20 +168,30 @@ def analyze_security_events(
                             ),
                         })
                     previous_inside = current_inside
+                    previous_timestamp = item.timestamp
 
-            if not zone.alert_on_loitering or len(inside_items) < 2:
+            if not zone.alert_on_loitering:
                 continue
 
-            segment: list[TrackObservation] = [inside_items[0]]
             segments: list[list[TrackObservation]] = []
-            for item in inside_items[1:]:
-                gap = (item.timestamp - segment[-1].timestamp).total_seconds()
-                if gap <= args.max_observation_gap_seconds:
-                    segment.append(item)
-                else:
-                    segments.append(segment)
-                    segment = [item]
-            segments.append(segment)
+            segment: list[TrackObservation] = []
+            for item in track_items:
+                current_inside = _inside_polygon(
+                    _centroid(item.bbox_xyxy), zone.polygon
+                )
+                if not current_inside:
+                    if segment:
+                        segments.append(segment)
+                        segment = []
+                    continue
+                if segment:
+                    gap = (item.timestamp - segment[-1].timestamp).total_seconds()
+                    if gap > args.max_observation_gap_seconds:
+                        segments.append(segment)
+                        segment = []
+                segment.append(item)
+            if segment:
+                segments.append(segment)
 
             for run in segments:
                 duration = (run[-1].timestamp - run[0].timestamp).total_seconds()
