@@ -1,8 +1,10 @@
-# Core application
-streamlit>=1.41,<2.0
-google-genai>=1.0,<2.0
-pydantic>=2.8,<3.0
-python-dotenv>=1.0,<2.0
+# Runtime dependencies
+# Keep Streamlit pinned for reproducible Community Cloud deployments.
+streamlit==1.69.0
 
-# Tests
-pytest>=8.0,<9.0
+# Google Gen AI SDK (Interactions API for agent orchestration)
+google-genai==3.12.0
+
+# Structured mission plans and runtime configuration
+pydantic>=2.11,<3.0
+python-dotenv>=1.0,<2.0
