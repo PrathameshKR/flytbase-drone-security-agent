@@ -17,6 +17,7 @@ from src.drone_agent.agent.safety import (
 from src.drone_agent.agent.state import MissionState, MissionStateManager, MissionStatus
 from src.drone_agent.agent.tool_registry import PreparedToolCall, ToolRegistry
 from src.drone_agent.agent.tools.telemetry import register_telemetry_tool
+from src.drone_agent.agent.tools.behavior import register_behaviour_tool
 
 
 class MissionOrchestrationError(RuntimeError):
@@ -64,6 +65,7 @@ class MissionOrchestrator:
         if registry is None:
             self.registry = ToolRegistry()
             register_telemetry_tool(self.registry)
+            register_behaviour_tool(self.registry)
         else:
             self.registry = registry
         self.state_manager = state_manager or MissionStateManager()
@@ -131,6 +133,24 @@ class MissionOrchestrator:
                     parameters.pop("check_speed", None)
                     parameters["telemetry"] = telemetry
                     for key in ("low_battery_threshold", "max_altitude_m", "max_speed_mps"):
+                        if key in state.context:
+                            parameters[key] = state.context[key]
+                elif step.tool.value == "analyze_security_events":
+                    observations = state.context.get("observations")
+                    if not isinstance(observations, list) or not observations:
+                        raise MissionOrchestrationError(
+                            "Security-event analysis requires tracked object "
+                            "observations in mission context."
+                        )
+                    parameters["observations"] = observations
+                    parameters["restricted_zones"] = state.context.get(
+                        "restricted_zones", []
+                    )
+                    for key in (
+                        "loitering_threshold_seconds",
+                        "max_observation_gap_seconds",
+                        "min_confidence",
+                    ):
                         if key in state.context:
                             parameters[key] = state.context[key]
                 prepared_steps.append(step.model_copy(update={"parameters": parameters}))
