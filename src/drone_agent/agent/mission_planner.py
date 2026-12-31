@@ -26,6 +26,7 @@ class MissionTool(str, Enum):
     DETECT_OBJECTS = "detect_objects"
     TRACK_OBJECTS = "track_objects"
     INSPECT_TELEMETRY = "inspect_telemetry"
+    ANALYZE_SECURITY_EVENTS = "analyze_security_events"
     CHECK_RESTRICTED_ZONES = "check_restricted_zones"
     SEARCH_EVENT_HISTORY = "search_event_history"
     SUMMARIZE_EVIDENCE = "summarize_evidence"
