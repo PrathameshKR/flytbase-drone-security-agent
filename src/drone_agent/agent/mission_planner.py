@@ -94,6 +94,7 @@ Rules:
 - Identify target objects, relevant attributes, time constraints, and useful
   telemetry or restricted-zone checks when relevant.
 - Order steps logically and use depends_on only for real prerequisites.
+- Put only tool configuration in step parameters. Do not invent runtime sensor values or add check_* flags; the application injects trusted telemetry/context at preparation time.
 - Do not invent detections, telemetry, locations, timestamps, or past events.
 - Put missing information in clarifying_questions and uncertain interpretations
   in assumptions.
