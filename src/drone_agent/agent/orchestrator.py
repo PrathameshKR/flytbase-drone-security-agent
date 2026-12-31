@@ -18,6 +18,7 @@ from src.drone_agent.agent.state import MissionState, MissionStateManager, Missi
 from src.drone_agent.agent.tool_registry import PreparedToolCall, ToolRegistry
 from src.drone_agent.agent.tools.telemetry import register_telemetry_tool
 from src.drone_agent.agent.tools.behavior import register_behaviour_tool
+from src.drone_agent.agent.tools.analytics import register_object_analytics_tool
 
 
 class MissionOrchestrationError(RuntimeError):
@@ -66,6 +67,7 @@ class MissionOrchestrator:
             self.registry = ToolRegistry()
             register_telemetry_tool(self.registry)
             register_behaviour_tool(self.registry)
+            register_object_analytics_tool(self.registry)
         else:
             self.registry = registry
         self.state_manager = state_manager or MissionStateManager()
@@ -137,6 +139,15 @@ class MissionOrchestrator:
                     for key in ("low_battery_threshold", "max_altitude_m", "max_speed_mps"):
                         if key in state.context:
                             parameters[key] = state.context[key]
+                elif step.tool.value == "summarize_object_activity":
+                    detections = state.context.get("detections")
+                    if not isinstance(detections, list) or not detections:
+                        raise MissionOrchestrationError(
+                            "Object analytics requires detection records in mission context."
+                        )
+                    parameters["detections"] = detections
+                    if "min_confidence" in state.context:
+                        parameters["min_confidence"] = state.context["min_confidence"]
                 elif step.tool.value == "analyze_security_events":
                     observations = state.context.get("observations")
                     if not isinstance(observations, list) or not observations:
