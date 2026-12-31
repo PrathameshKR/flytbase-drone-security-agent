@@ -54,6 +54,7 @@ class MissionState(BaseModel):
     mission_id: str = Field(default_factory=lambda: str(uuid4()))
     instruction: str
     plan: MissionPlan
+    context: dict[str, Any] = Field(default_factory=dict)
     status: MissionStatus = MissionStatus.PENDING
     approval_granted: bool = False
     step_records: list[StepExecutionRecord] = Field(default_factory=list)
@@ -80,7 +81,13 @@ class MissionStateManager:
         self._missions: dict[str, MissionState] = {}
         self._lock = RLock()
 
-    def create(self, instruction: str, plan: MissionPlan) -> MissionState:
+    def create(
+        self,
+        instruction: str,
+        plan: MissionPlan,
+        *,
+        context: dict[str, Any] | None = None,
+    ) -> MissionState:
         clean_instruction = instruction.strip()
         if not clean_instruction:
             raise ValueError("Mission instruction cannot be empty.")
@@ -88,6 +95,7 @@ class MissionStateManager:
         state = MissionState(
             instruction=clean_instruction,
             plan=plan,
+            context=context or {},
             status=(
                 MissionStatus.AWAITING_APPROVAL
                 if plan.approval_required
