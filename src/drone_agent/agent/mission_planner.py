@@ -30,6 +30,7 @@ class MissionTool(str, Enum):
     CHECK_RESTRICTED_ZONES = "check_restricted_zones"
     SEARCH_EVENT_HISTORY = "search_event_history"
     SUMMARIZE_EVIDENCE = "summarize_evidence"
+    SUMMARIZE_OBJECT_ACTIVITY = "summarize_object_activity"
 
 
 class MissionStep(BaseModel):
