@@ -82,7 +82,9 @@ class MissionOrchestrator:
         context: dict | None = None,
     ) -> MissionSubmission:
         """Plan, safety-assess, and store an instruction without running tools."""
-        plan = self.planner.plan(instruction, context=context)
+        planning_context = dict(context or {})
+        planning_context["available_tools"] = self.registry.available_tools()
+        plan = self.planner.plan(instruction, context=planning_context)
         assessment = self.safety_policy.assess_plan(plan)
 
         if assessment.decision == SafetyDecision.DENY:
