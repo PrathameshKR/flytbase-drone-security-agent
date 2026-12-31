@@ -84,7 +84,7 @@ class MissionOrchestrator:
         if assessment.decision == SafetyDecision.REQUIRE_APPROVAL:
             plan = plan.model_copy(update={"approval_required": True})
 
-        state = self.state_manager.create(instruction, plan)
+        state = self.state_manager.create(instruction, plan, context=context)
         return MissionSubmission(
             state=state,
             plan=plan,
@@ -106,7 +106,28 @@ class MissionOrchestrator:
             )
 
         try:
-            calls = self.registry.prepare_plan(state.plan.steps)
+            prepared_steps = []
+            for step in state.plan.steps:
+                parameters = dict(step.parameters)
+                if step.tool.value == "inspect_telemetry":
+                    telemetry = state.context.get("telemetry")
+                    if not isinstance(telemetry, dict) or not telemetry:
+                        raise MissionOrchestrationError(
+                            "Telemetry inspection requires a non-empty "
+                            "telemetry dictionary in mission context."
+                        )
+                    # Sensor/context values are authoritative. Ignore model-made
+                    # check flags and never let the model replace supplied data.
+                    parameters.pop("check_battery", None)
+                    parameters.pop("check_altitude", None)
+                    parameters.pop("check_speed", None)
+                    parameters["telemetry"] = telemetry
+                    for key in ("low_battery_threshold", "max_altitude_m", "max_speed_mps"):
+                        if key in state.context:
+                            parameters[key] = state.context[key]
+                prepared_steps.append(step.model_copy(update={"parameters": parameters}))
+
+            calls = self.registry.prepare_plan(prepared_steps)
         except Exception as exc:
             raise MissionOrchestrationError(
                 f"Mission tool validation failed: {exc}"
