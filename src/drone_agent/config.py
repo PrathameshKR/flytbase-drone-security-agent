@@ -16,8 +16,6 @@ def _read_secret(*names: str, default: str | None = None) -> str | None:
         if value is not None and value.strip():
             return value.strip()
 
-    # Streamlit secrets are only available when Streamlit is installed and
-    # configured. Keep this module importable in plain Python and in tests.
     try:
         import streamlit as st
 
@@ -26,8 +24,7 @@ def _read_secret(*names: str, default: str | None = None) -> str | None:
             if value is not None and str(value).strip():
                 return str(value).strip()
     except Exception:
-        # A missing local secrets.toml is normal; environment variables remain
-        # the supported fallback for local development and automated tests.
+        # Local development without Streamlit secrets is expected.
         pass
 
     return default
@@ -49,14 +46,11 @@ def _read_int(name: str, *, default: int, minimum: int, maximum: int) -> int:
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    """Validated runtime settings.
-
-    Consequential actions are governed by the safety layer, not by a
-    user-configurable flag in this settings object.
-    """
+    """Validated runtime settings."""
 
     gemini_api_key: str | None
     gemini_model: str
+    gemini_reasoning_model: str | None
     max_agent_iterations: int
 
     @property
@@ -64,7 +58,6 @@ class Settings:
         return bool(self.gemini_api_key)
 
     def require_gemini_api_key(self) -> str:
-        """Return the API key or raise an actionable configuration error."""
         if not self.gemini_api_key:
             raise RuntimeError(
                 "Gemini API key is missing. Set GEMINI_API_KEY in your local "
@@ -75,17 +68,19 @@ class Settings:
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    """Load settings once per process.
-
-    Local development reads .env. On Community Cloud, configure the same keys
-    in App settings -> Secrets. Secrets must never be committed to Git.
-    """
+    """Load settings once per process."""
     load_dotenv(override=False)
 
     return Settings(
         gemini_api_key=_read_secret("GEMINI_API_KEY", "GOOGLE_API_KEY"),
-        gemini_model=_read_secret("GEMINI_MODEL", default="gemini-helium")
-        or "gemini-helium",
+        gemini_model=(
+            _read_secret(
+                "GEMINI_MODEL",
+                default="gemini-3.5-flash-lite",
+            )
+            or "gemini-3.5-flash-lite"
+        ),
+        gemini_reasoning_model=_read_secret("GEMINI_REASONING_MODEL"),
         max_agent_iterations=_read_int(
             "MAX_AGENT_ITERATIONS",
             default=6,
