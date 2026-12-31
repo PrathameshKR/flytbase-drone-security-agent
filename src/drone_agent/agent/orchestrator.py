@@ -1,0 +1,119 @@
+"""Coordinate mission planning, safety review, state, and tool preparation.
+
+This module deliberately stops before execution. A later execution layer must
+re-check safety immediately before invoking each registered handler.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from src.drone_agent.agent.mission_planner import MissionPlan, MissionPlanner
+from src.drone_agent.agent.safety import (
+    SafetyAssessment,
+    SafetyDecision,
+    SafetyPolicy,
+)
+from src.drone_agent.agent.state import MissionState, MissionStateManager, MissionStatus
+from src.drone_agent.agent.tool_registry import PreparedToolCall, ToolRegistry
+
+
+class MissionOrchestrationError(RuntimeError):
+    """Raised when a mission cannot safely move to its next stage."""
+
+
+@dataclass(frozen=True, slots=True)
+class MissionSubmission:
+    """Result of translating an instruction into a stored mission."""
+
+    state: MissionState
+    plan: MissionPlan
+    safety: SafetyAssessment
+
+
+@dataclass(frozen=True, slots=True)
+class MissionPreparation:
+    """Validated tool calls; no handler has been invoked."""
+
+    state: MissionState
+    calls: tuple[PreparedToolCall, ...]
+    safety_checks: tuple[SafetyAssessment, ...]
+
+
+class MissionOrchestrator:
+    """Coordinate the agent's plan-and-prepare workflow without executing tools."""
+
+    def __init__(
+        self,
+        *,
+        planner: MissionPlanner | None = None,
+        registry: ToolRegistry | None = None,
+        state_manager: MissionStateManager | None = None,
+        safety_policy: SafetyPolicy | None = None,
+    ) -> None:
+        self.planner = planner or MissionPlanner()
+        self.registry = registry or ToolRegistry()
+        self.state_manager = state_manager or MissionStateManager()
+        self.safety_policy = safety_policy or SafetyPolicy()
+
+    def submit(
+        self,
+        instruction: str,
+        *,
+        context: dict | None = None,
+    ) -> MissionSubmission:
+        """Plan, safety-assess, and store an instruction without running tools."""
+        plan = self.planner.plan(instruction, context=context)
+        assessment = self.safety_policy.assess_plan(plan)
+
+        if assessment.decision == SafetyDecision.DENY:
+            raise MissionOrchestrationError(assessment.reason)
+
+        # The state manager uses this flag to place the mission behind the
+        # approval gate. Preserve a safety-layer requirement even if the model
+        # did not set the flag itself.
+        if assessment.decision == SafetyDecision.REQUIRE_APPROVAL:
+            plan = plan.model_copy(update={"approval_required": True})
+
+        state = self.state_manager.create(instruction, plan)
+        return MissionSubmission(
+            state=state,
+            plan=plan,
+            safety=assessment,
+        )
+
+    def prepare(self, mission_id: str) -> MissionPreparation:
+        """Validate registered tools and safety checks; never invoke handlers."""
+        state = self.state_manager.get(mission_id)
+
+        if state.status == MissionStatus.AWAITING_APPROVAL:
+            raise MissionOrchestrationError(
+                "Mission is awaiting explicit operator approval."
+            )
+        if state.status != MissionStatus.PENDING:
+            raise MissionOrchestrationError(
+                f"Mission must be pending before preparation; "
+                f"current status is {state.status.value}."
+            )
+
+        try:
+            calls = self.registry.prepare_plan(state.plan.steps)
+        except Exception as exc:
+            raise MissionOrchestrationError(
+                f"Mission tool validation failed: {exc}"
+            ) from exc
+
+        assessments = tuple(
+            self.safety_policy.assess_tool(call, state) for call in calls
+        )
+        for assessment in assessments:
+            if assessment.decision == SafetyDecision.DENY:
+                raise MissionOrchestrationError(assessment.reason)
+            if assessment.decision == SafetyDecision.REQUIRE_APPROVAL:
+                raise MissionOrchestrationError(assessment.reason)
+
+        return MissionPreparation(
+            state=state,
+            calls=tuple(calls),
+            safety_checks=assessments,
+        )
