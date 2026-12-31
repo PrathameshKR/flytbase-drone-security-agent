@@ -1,7 +1,7 @@
-"""Coordinate mission planning, safety review, state, and tool preparation.
+"""Coordinate mission planning, safety review, and registered tool execution.
 
-This module deliberately stops before execution. A later execution layer must
-re-check safety immediately before invoking each registered handler.
+Only explicitly registered analytical handlers can run. Safety is checked
+before preparation and again immediately before each handler invocation.
 """
 
 from __future__ import annotations
@@ -41,8 +41,16 @@ class MissionPreparation:
     safety_checks: tuple[SafetyAssessment, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class MissionExecution:
+    """Outcome of an executed analytical mission."""
+
+    state: MissionState
+    results: tuple[dict, ...]
+
+
 class MissionOrchestrator:
-    """Coordinate the agent's plan-and-prepare workflow without executing tools."""
+    """Coordinate planning, validation, and guarded analytical tool execution."""
 
     def __init__(
         self,
@@ -147,3 +155,63 @@ class MissionOrchestrator:
             calls=tuple(calls),
             safety_checks=assessments,
         )
+
+    def execute(self, mission_id: str) -> MissionExecution:
+        """Execute a prepared mission's registered handlers in dependency order."""
+        preparation = self.prepare(mission_id)
+        state = self.state_manager.start(mission_id)
+        results: list[dict] = []
+
+        for index, (step, call) in enumerate(
+            zip(state.plan.steps, preparation.calls)
+        ):
+            current = self.state_manager.get(mission_id)
+            completed_indices = {
+                record.step_index
+                for record in current.step_records
+                if record.status.value == "completed"
+            }
+            missing_dependencies = [
+                dependency
+                for dependency in step.depends_on
+                if dependency not in completed_indices
+            ]
+            if missing_dependencies:
+                message = (
+                    f"Step {index} prerequisites are incomplete: "
+                    f"{missing_dependencies}"
+                )
+                self.state_manager.fail(mission_id, message)
+                raise MissionOrchestrationError(message)
+
+            self.state_manager.start_step(mission_id, index)
+            current = self.state_manager.get(mission_id)
+            assessment = self.safety_policy.assess_tool(call, current)
+
+            if assessment.decision != SafetyDecision.ALLOW:
+                self.state_manager.fail_step(
+                    mission_id, index, assessment.reason
+                )
+                raise MissionOrchestrationError(
+                    f"Execution blocked by safety policy: {assessment.reason}"
+                )
+
+            try:
+                result = call.handler(**call.arguments)
+            except Exception as exc:
+                self.state_manager.fail_step(
+                    mission_id, index, f"{type(exc).__name__}: {exc}"
+                )
+                raise MissionOrchestrationError(
+                    f"Tool {call.name.value} failed: {exc}"
+                ) from exc
+
+            self.state_manager.complete_step(mission_id, index, result)
+            results.append({
+                "step_index": index,
+                "tool": call.name.value,
+                "result": result,
+            })
+
+        final_state = self.state_manager.complete(mission_id)
+        return MissionExecution(state=final_state, results=tuple(results))
