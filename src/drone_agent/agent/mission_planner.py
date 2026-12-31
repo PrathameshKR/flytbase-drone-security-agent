@@ -92,6 +92,7 @@ dispatch external notifications.
 
 Rules:
 - Use only the available MissionTool values in the response schema.
+- More importantly, use only tool names listed in available_context.available_tools. If the required capability is not registered, do not invent a tool call; explain the limitation in clarifying_questions.
 - Identify target objects, relevant attributes, time constraints, and useful
   telemetry or restricted-zone checks when relevant.
 - Order steps logically and use depends_on only for real prerequisites.
