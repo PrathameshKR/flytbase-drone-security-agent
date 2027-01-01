@@ -388,8 +388,9 @@ with st.sidebar:
     st.divider()
     st.caption("Analysis only. No drone flight commands are issued.")
 
-left, right = st.columns([1.55, 1], gap="large")
-with left:
+summary_col, video_col = st.columns([1, 1.55], gap="large")
+
+with video_col:
     st.subheader("Video monitoring")
     uploaded_video = st.file_uploader(
         "Upload a surveillance video",
@@ -434,7 +435,7 @@ with left:
         except Exception as exc:
             st.error(f"Video analysis failed: {type(exc).__name__}: {exc}")
 
-with right:
+with summary_col:
     st.subheader("Video summary")
     result = st.session_state.analysis_result
     if result:
