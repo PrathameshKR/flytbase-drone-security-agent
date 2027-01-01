@@ -594,6 +594,20 @@ st.markdown(
         align-items: center !important;
         gap: 0.6rem !important;
     }
+    /* Keep the Upload action compact inside the larger dropzone. */
+    [data-testid="stFileUploaderDropzone"] button {
+        min-height: 2.15rem !important;
+        height: 2.15rem !important;
+        padding: 0.35rem 0.8rem !important;
+        font-size: 0.82rem !important;
+        line-height: 1.1 !important;
+        border-radius: 0.55rem !important;
+        flex: 0 0 auto !important;
+    }
+    [data-testid="stFileUploaderDropzone"] button p {
+        font-size: 0.82rem !important;
+        margin: 0 !important;
+    }
     [data-testid="stFileUploaderDropzone"] small {
         display: none !important;
     }
