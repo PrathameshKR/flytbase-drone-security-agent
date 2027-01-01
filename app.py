@@ -510,109 +510,102 @@ chat_col, video_col = st.columns([1, 1.08], gap="medium")
 
 with chat_col:
     st.subheader("Chat with agent")
-    st.caption("Upload a video, ask a question, or instruct the agent to analyse it.")
 
-    chat_area = st.container(height=205, border=True)
+    chat_area = st.container(height=285, border=True)
     with chat_area:
         if not st.session_state.chat_history:
-            st.markdown("**Ask about your surveillance video**")
-            st.caption(
-                "Attach a video below and run analysis, or start with a "
-                "question about the current analysis."
-            )
-        for chat_item in st.session_state.chat_history[-8:]:
+            st.markdown("### Ask about this video")
+            st.caption("Choose a prompt to get started, or type your own question below.")
+            suggestions = [
+                "Summarise what is happening in this video",
+                "What objects and vehicles were detected?",
+                "Which areas may need security monitoring?",
+                "Explain any unusual activity visible in the video",
+            ]
+            for suggestion in suggestions:
+                if st.button(
+                    suggestion,
+                    key=f"chat_suggestion_{suggestions.index(suggestion)}",
+                    use_container_width=True,
+                ):
+                    st.session_state.chat_draft = suggestion
+                    st.rerun()
+
+        for chat_item in st.session_state.chat_history[-10:]:
             with st.chat_message(chat_item["role"]):
                 st.markdown(chat_item["content"])
 
-    uploaded_video = st.file_uploader(
-        "Attach surveillance video",
-        type=["mp4", "mov", "avi", "mkv"],
-        key="chat_video_upload",
-        help="Upload a video here, then run analysis without leaving the chat.",
-    )
-    if uploaded_video is not None:
-        st.caption(
-            f"Attached: {uploaded_video.name} · "
-            f"{uploaded_video.size / (1024 * 1024):.1f} MB"
-        )
-
-    action_col, spacer_col = st.columns([1.5, 2.5])
-    with action_col:
-        run_clicked = st.button(
-            "▶  Analyse video",
-            type="primary",
-            use_container_width=True,
-            disabled=uploaded_video is None,
-        )
-
-    if run_clicked and uploaded_video is not None:
-        video_bytes = uploaded_video.getvalue()
-        st.session_state.active_video_name = uploaded_video.name
-        st.session_state.proposed_zones = []
-        st.session_state.video_summary = None
-        st.session_state.analysis_result = None
-        st.session_state.chat_history = []
-        try:
-            with st.spinner("Agent is analysing the uploaded video…"):
-                analysis = process_uploaded_video(
-                    video_bytes,
-                    Path(uploaded_video.name).suffix or ".mp4",
-                    sample_fps=int(sample_fps),
-                    max_samples=int(max_samples),
-                    enable_scene_analysis=enable_scene_analysis,
-                    scene_every=int(scene_every),
-                    operator_request=operator_request,
-                )
-            st.session_state.analysis_result = analysis
-            st.session_state.video_summary = analysis["summary"]
-            st.session_state.proposed_zones = analysis["proposed_zones"]
-            st.session_state.analysed_video_bytes = video_bytes
-            st.session_state.analysed_video_name = uploaded_video.name
-            st.session_state.chat_history.append({
-                "role": "assistant",
-                "content": (
-                    "Video analysis completed. " + analysis["summary"]
-                ),
-            })
-            st.rerun()
-        except Exception as exc:
-            st.error(f"Video analysis failed: {type(exc).__name__}: {exc}")
-
     if "chat_draft" not in st.session_state:
         st.session_state.chat_draft = ""
-    if not st.session_state.chat_history:
-        st.caption("SUGGESTED QUESTIONS")
-        suggestions = [
-            "Summarise what is happening in this video",
-            "What objects and vehicles were detected?",
-            "Which areas may need security monitoring?",
-            "Explain any unusual activity visible in the video",
-        ]
-        for row_start in (0, 2):
-            suggestion_cols = st.columns(2)
-            for offset, col in enumerate(suggestion_cols):
-                suggestion = suggestions[row_start + offset]
-                with col:
-                    if st.button(
-                        suggestion,
-                        key=f"suggested_prompt_{row_start + offset}",
-                        use_container_width=True,
-                    ):
-                        st.session_state.chat_draft = suggestion
 
-    input_col, send_col = st.columns([5, 1], vertical_alignment="bottom")
+    plus_col, input_col, send_col = st.columns(
+        [0.65, 5.2, 1.15], vertical_alignment="bottom"
+    )
+    with plus_col:
+        with st.popover("＋", help="Attach a surveillance video"):
+            st.markdown("**Attach a video**")
+            uploaded_video = st.file_uploader(
+                "Choose video",
+                type=["mp4", "mov", "avi", "mkv"],
+                key="chat_video_upload",
+                label_visibility="collapsed",
+            )
+            if uploaded_video is not None:
+                st.caption(
+                    f"{uploaded_video.name} · "
+                    f"{uploaded_video.size / (1024 * 1024):.1f} MB"
+                )
+                if st.button(
+                    "Analyse attached video",
+                    type="primary",
+                    use_container_width=True,
+                ):
+                    video_bytes = uploaded_video.getvalue()
+                    st.session_state.active_video_name = uploaded_video.name
+                    st.session_state.proposed_zones = []
+                    st.session_state.video_summary = None
+                    st.session_state.analysis_result = None
+                    st.session_state.chat_history = []
+                    try:
+                        with st.spinner("Agent is analysing the uploaded video…"):
+                            analysis = process_uploaded_video(
+                                video_bytes,
+                                Path(uploaded_video.name).suffix or ".mp4",
+                                sample_fps=int(sample_fps),
+                                max_samples=int(max_samples),
+                                enable_scene_analysis=enable_scene_analysis,
+                                scene_every=int(scene_every),
+                                operator_request=operator_request,
+                            )
+                        st.session_state.analysis_result = analysis
+                        st.session_state.video_summary = analysis["summary"]
+                        st.session_state.proposed_zones = analysis["proposed_zones"]
+                        st.session_state.analysed_video_bytes = video_bytes
+                        st.session_state.analysed_video_name = uploaded_video.name
+                        st.session_state.chat_history.append({
+                            "role": "assistant",
+                            "content": "Video analysis completed. " + analysis["summary"],
+                        })
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(
+                            f"Video analysis failed: {type(exc).__name__}: {exc}"
+                        )
+
     with input_col:
         st.text_input(
             "Ask a question",
             key="chat_draft",
-            placeholder="Ask the agent about this video…",
+            placeholder="Message the security analysis agent…",
             label_visibility="collapsed",
         )
     with send_col:
         send_message = st.button(
-            "Send",
+            "↑",
+            type="primary",
             use_container_width=True,
             disabled=not st.session_state.chat_draft.strip(),
+            help="Send message to the agent",
         )
 
     if send_message:
