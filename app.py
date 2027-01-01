@@ -470,6 +470,7 @@ def process_uploaded_video(
         "source_fps": source_fps,
         "duration_seconds": duration,
         "sampled_fps": sample_fps,
+        "frame_results": frame_results,
     }
 
 
