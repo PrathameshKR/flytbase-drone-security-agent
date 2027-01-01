@@ -87,6 +87,33 @@ class MissionOrchestrator:
         planning_context = dict(context or {})
         planning_context["available_tools"] = self.registry.available_tools()
         plan = self.planner.plan(instruction, context=planning_context)
+
+        # Restricted-zone analysis is only executable when the application
+        # supplies a polygon that has been explicitly confirmed by the operator.
+        zone_dependent = any(
+            step.tool.value == "analyze_security_events" for step in plan.steps
+        )
+        zones = planning_context.get("restricted_zones")
+        zones_confirmed = planning_context.get("restricted_zones_confirmed") is True
+        if zone_dependent and not (isinstance(zones, list) and zones and zones_confirmed):
+            question = (
+                "The parking/restricted area boundary has not been configured "
+                "and confirmed. Please provide the video so the area can be "
+                "outlined, or supply a restricted-zone polygon and explicitly "
+                "confirm it before monitoring can run."
+            )
+            questions = list(plan.clarifying_questions)
+            if question not in questions:
+                questions.append(question)
+            plan = plan.model_copy(update={
+                "steps": [],
+                "clarifying_questions": questions,
+                "assumptions": [
+                    assumption for assumption in plan.assumptions
+                    if "defined as a restricted zone polygon" not in assumption
+                ],
+            })
+
         assessment = self.safety_policy.assess_plan(plan)
 
         if assessment.decision == SafetyDecision.DENY:
