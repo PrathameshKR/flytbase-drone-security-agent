@@ -596,17 +596,22 @@ st.markdown(
     }
     /* Keep the Upload action compact inside the larger dropzone. */
     [data-testid="stFileUploaderDropzone"] button {
-        min-height: 2.15rem !important;
-        height: 2.15rem !important;
-        padding: 0.35rem 0.8rem !important;
-        font-size: 0.82rem !important;
-        line-height: 1.1 !important;
-        border-radius: 0.55rem !important;
+        min-height: 1.7rem !important;
+        height: 1.7rem !important;
+        padding: 0.18rem 0.55rem !important;
+        font-size: 0.72rem !important;
+        line-height: 1 !important;
+        border-radius: 0.45rem !important;
         flex: 0 0 auto !important;
     }
     [data-testid="stFileUploaderDropzone"] button p {
-        font-size: 0.82rem !important;
+        font-size: 0.72rem !important;
         margin: 0 !important;
+        line-height: 1 !important;
+    }
+    /* Hide Streamlit's add-more-files control after a file is selected. */
+    [data-testid="stFileUploader"]:has([data-testid="stFileUploaderFile"]) [data-testid="stFileUploaderDropzone"] button {
+        display: none !important;
     }
     [data-testid="stFileUploaderDropzone"] small {
         display: none !important;
