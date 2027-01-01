@@ -25,6 +25,83 @@ st.markdown(
     """
     <style>
     /* Compact, restrained dark operations-console styling. */
+    /* Research-assistant-inspired workspace styling. */
+    [data-testid="stSidebar"] {
+        background: #202326;
+        border-right: 1px solid #34393d;
+    }
+    [data-testid="stSidebar"] .block-container {
+        padding-top: 1.1rem !important;
+    }
+    .sidebar-brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: #f2f5f6;
+        font-size: 1.12rem;
+        font-weight: 700;
+        padding: 0.25rem 0 1.2rem;
+    }
+    .brand-mark {
+        color: #43c8ae;
+        font-size: 1.45rem;
+    }
+    .nav-item {
+        color: #c5cbce;
+        padding: 0.62rem 0.75rem;
+        margin: 0.18rem 0;
+        border-radius: 0.55rem;
+        font-size: 0.9rem;
+    }
+    .nav-item.active {
+        background: #343a3e;
+        color: #ffffff;
+        font-weight: 600;
+    }
+    .main-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.45rem 0 1.15rem;
+        border-bottom: 1px solid #34393d;
+        margin-bottom: 1rem;
+    }
+    .main-heading h1 {
+        margin: 0 !important;
+        font-size: 1.55rem !important;
+        font-weight: 650;
+    }
+    .eyebrow {
+        color: #48c5ad;
+        font-size: 0.65rem;
+        letter-spacing: 0.14em;
+        font-weight: 700;
+        margin-bottom: 0.25rem;
+    }
+    .subheading {
+        color: #929b9f;
+        font-size: 0.78rem;
+        margin-top: 0.3rem;
+    }
+    .system-pill {
+        border: 1px solid #3b5552;
+        background: #202d2b;
+        color: #a6d8ce;
+        border-radius: 999px;
+        padding: 0.38rem 0.65rem;
+        font-size: 0.62rem;
+        letter-spacing: 0.06em;
+        white-space: nowrap;
+    }
+    .system-pill span {
+        display: inline-block;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #43c8ae;
+        margin: 0 0.35rem 1px 0;
+    }
     .block-container {
         max-width: 1800px;
         padding-top: 0.35rem !important;
@@ -351,36 +428,80 @@ def process_uploaded_video(
     }
 
 
-st.title("🚁 Drone Security Analyst")
-st.caption("Surveillance analysis · Detection · Tracking · Scene understanding · Alerts")
+st.markdown(
+    """
+    <div class="main-heading">
+        <div>
+            <div class="eyebrow">INTELLIGENCE WORKSPACE</div>
+            <h1>Drone Security Analyst</h1>
+            <div class="subheading">Understand activity. Investigate events. Monitor with confidence.</div>
+        </div>
+        <div class="system-pill"><span></span> ANALYSIS SYSTEM</div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 with st.sidebar:
-    st.header("Monitoring controls")
-    sample_fps = st.select_slider(
-        "Sampling rate", options=[1, 2, 5, 10], value=1,
-        help="Frames analysed per second.",
+    st.markdown(
+        """
+        <div class="sidebar-brand">
+            <span class="brand-mark">◉</span>
+            <span>Drone Analyst</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
-    max_samples = st.number_input(
-        "Maximum sampled frames", min_value=30, max_value=18000,
-        value=900, step=30,
+    if st.button("＋  New analysis", use_container_width=True, type="primary"):
+        st.session_state.analysis_result = None
+        st.session_state.video_summary = None
+        st.session_state.proposed_zones = []
+        st.session_state.chat_history = []
+        st.session_state.active_video_name = None
+        st.rerun()
+
+    st.markdown("**WORKSPACE**")
+    st.markdown(
+        """
+        <div class="nav-item active">▣ &nbsp; Video monitoring</div>
+        <div class="nav-item">⌘ &nbsp; Security zones</div>
+        <div class="nav-item">◷ &nbsp; Security events</div>
+        """,
+        unsafe_allow_html=True,
     )
-    enable_scene_analysis = st.checkbox(
-        "Enable Gemini scene understanding", value=True,
-        help="Gemini runs on selected keyframes, not every sampled frame.",
-    )
-    scene_every = st.number_input(
-        "Scene analysis interval (sampled frames)", min_value=1,
-        max_value=300, value=10, disabled=not enable_scene_analysis,
-    )
-    operator_request = st.text_area(
-        "Operator instruction",
-        value=(
-            "Describe the visible scene, identify relevant objects, and suggest "
-            "areas that may require security monitoring."
-        ),
-        height=90, disabled=not enable_scene_analysis,
-    )
-    st.caption("Analysis only. No drone flight commands are issued.")
+    st.divider()
+    st.markdown("**RECENT ANALYSIS**")
+    if st.session_state.active_video_name:
+        st.caption("◉  " + st.session_state.active_video_name)
+    else:
+        st.caption("Your analysed videos will appear here.")
+
+    with st.expander("Analysis settings", expanded=True):
+        sample_fps = st.select_slider(
+            "Sampling rate", options=[1, 2, 5, 10], value=1,
+            help="Frames analysed per second.",
+        )
+        max_samples = st.number_input(
+            "Maximum sampled frames", min_value=30, max_value=18000,
+            value=900, step=30,
+        )
+        enable_scene_analysis = st.checkbox(
+            "Gemini scene understanding", value=True,
+            help="Gemini runs on selected keyframes, not every sampled frame.",
+        )
+        scene_every = st.number_input(
+            "Scene interval (sampled frames)", min_value=1,
+            max_value=300, value=10, disabled=not enable_scene_analysis,
+        )
+        operator_request = st.text_area(
+            "Scene instruction",
+            value=(
+                "Describe the visible scene, identify relevant objects, and "
+                "suggest areas that may require security monitoring."
+            ),
+            height=90, disabled=not enable_scene_analysis,
+        )
+    st.caption("Analysis only · No drone flight commands")
 
 result = st.session_state.analysis_result
 
