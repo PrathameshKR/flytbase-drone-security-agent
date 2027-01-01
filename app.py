@@ -606,6 +606,30 @@ st.markdown(
         margin-left: 0.8rem;
         white-space: nowrap;
         align-self: center;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    /* Once a file is selected, give the filename chip the full dropzone width. */
+    [data-testid="stFileUploaderDropzone"]:has([data-testid="stFileUploaderFile"])::after {
+        display: none !important;
+        content: none !important;
+    }
+    [data-testid="stFileUploaderDropzone"]:has([data-testid="stFileUploaderFile"]) {
+        justify-content: flex-start !important;
+        overflow: hidden !important;
+    }
+    [data-testid="stFileUploaderDropzone"] [data-testid="stFileUploaderFile"] {
+        max-width: calc(100% - 0.5rem) !important;
+        min-width: 0 !important;
+        flex: 0 1 auto !important;
+        overflow: hidden !important;
+    }
+    @media (max-width: 900px) {
+        [data-testid="stFileUploaderDropzone"]::after {
+            white-space: normal !important;
+            font-size: 0.72rem !important;
+        }
     }
     [data-testid="stPopoverBody"] {
         width: min(760px, 88vw) !important;
