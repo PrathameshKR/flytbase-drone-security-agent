@@ -175,6 +175,15 @@ class SceneUnderstandingService:
                     "frame_height": height,
                 }
             elif isinstance(payload, dict):
+                # Accept Gemini's concise "regions" key as an alias for
+                # the application's canonical "relevant_regions" field.
+                if "relevant_regions" not in payload and "regions" in payload:
+                    payload["relevant_regions"] = payload.pop("regions")
+                payload.setdefault(
+                    "scene_description",
+                    "Scene regions identified from the supplied frame."
+                )
+                payload.setdefault("uncertainty_notes", [])
                 payload.setdefault("frame_width", width)
                 payload.setdefault("frame_height", height)
             else:
