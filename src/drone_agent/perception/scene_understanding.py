@@ -1,8 +1,8 @@
 """Gemini-based visual scene understanding for surveillance frames.
 
-Gemini proposes semantic scene regions. All polygons are converted from
-original-frame pixel coordinates to normalized coordinates and remain
-unconfirmed until an operator explicitly approves them.
+Gemini proposes semantic scene regions in canonical-frame normalized
+coordinates. Letterbox padding is excluded when transform metadata is supplied.
+Regions remain unconfirmed until an operator explicitly approves them.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.drone_agent.config import Settings, get_settings
+from src.drone_agent.perception.frame_preprocessing import FrameTransform
 
 
 RegionLabel = Literal[
@@ -159,6 +160,7 @@ class SceneUnderstandingService:
         *,
         operator_request: str,
         color_order: str = "BGR",
+        frame_transform: FrameTransform | None = None,
     ) -> SceneUnderstanding:
         """Analyze one frame and return validated, normalized candidate regions."""
         if not isinstance(frame, np.ndarray) or frame.size == 0:
@@ -173,17 +175,38 @@ class SceneUnderstandingService:
             raise ValueError("color_order must be 'BGR' or 'RGB'.")
 
         height, width = frame.shape[:2]
+        if frame_transform is None:
+            content_left, content_top = 0.0, 0.0
+            content_right, content_bottom = 1000.0, 1000.0
+        else:
+            if (frame_transform.target_width, frame_transform.target_height) != (width, height):
+                raise ValueError(
+                    "frame_transform target dimensions must match the supplied frame."
+                )
+            content_left = frame_transform.pad_left / width * 1000.0
+            content_top = frame_transform.pad_top / height * 1000.0
+            content_right = (
+                frame_transform.pad_left + frame_transform.resized_width
+            ) / width * 1000.0
+            content_bottom = (
+                frame_transform.pad_top + frame_transform.resized_height
+            ) / height * 1000.0
+
         image_array = frame[:, :, :3]
         if color_order == "BGR":
             image_array = image_array[:, :, ::-1]
         image = Image.fromarray(np.ascontiguousarray(image_array))
 
         prompt = (
-            f"{SCENE_ANALYSIS_INSTRUCTIONS}\n\n"
-            f"OPERATOR REQUEST: {request}\n"
-            f"ORIGINAL IMAGE DIMENSIONS: width={width}, height={height}.\n"
-            "Follow the output contract exactly. Polygon vertices must be "
-            "pixel-coordinate [x, y] pairs in these original dimensions."
+            f"{SCENE_ANALYSIS_INSTRUCTIONS}\\n\\n"
+            f"OPERATOR REQUEST: {request}\\n"
+            f"CANONICAL FRAME DIMENSIONS: width={width}, height={height}.\\n"
+            "Return polygon vertices on the required normalized 0–1000 scale.\\n"
+            f"VALID IMAGE CONTENT BOUNDS (normalized 0–1000): x={content_left:.2f} "
+            f"to {content_right:.2f}, y={content_top:.2f} to {content_bottom:.2f}.\\n"
+            "The area outside these bounds is artificial letterbox padding, not "
+            "part of the scene. Do not describe it or include it in any polygon. "
+            "Keep every polygon vertex within the valid image content bounds."
         )
 
         try:
@@ -263,6 +286,15 @@ class SceneUnderstandingService:
                         raise SceneUnderstandingError(
                             f"Region {index} returned point ({x}, {y}) outside "
                             "the required normalized 0–1000 coordinate range."
+                        )
+                    if not (
+                        content_left <= x <= content_right
+                        and content_top <= y <= content_bottom
+                    ):
+                        raise SceneUnderstandingError(
+                            f"Region {index}, vertex {point_index} at ({x}, {y}) "
+                            "falls outside the valid image-content bounds; "
+                            "letterbox padding cannot be part of a scene region."
                         )
                     normalized_polygon.append(
                         {
