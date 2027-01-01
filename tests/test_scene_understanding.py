@@ -66,22 +66,23 @@ class SceneUnderstandingPaddingTests(unittest.TestCase):
         self.assertAlmostEqual(result.regions[0].polygon[0].x, 0.3)
         self.assertAlmostEqual(result.regions[0].polygon[0].y, 0.2)
 
-    def test_rejects_polygon_vertex_in_left_letterbox_padding(self):
+    def test_omits_polygon_vertex_in_left_letterbox_padding_without_failing_scene(self):
         payload = self.payload([[100, 200], [700, 200], [700, 800], [300, 800]])
         service = SceneUnderstandingService(
             settings=self.settings,
             client=FakeClient(payload),
         )
 
-        with self.assertRaisesRegex(
-            SceneUnderstandingError,
-            "letterbox padding cannot be part of a scene region",
-        ):
-            service.analyze_frame(
-                self.frame,
-                operator_request="Identify the parking area.",
-                frame_transform=self.transform,
-            )
+        result = service.analyze_frame(
+            self.frame,
+            operator_request="Identify the parking area.",
+            frame_transform=self.transform,
+        )
+
+        self.assertEqual(result.regions, [])
+        self.assertTrue(
+            any("was omitted because vertex 0" in note for note in result.uncertainty_notes)
+        )
 
 
 if __name__ == "__main__":
