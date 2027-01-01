@@ -18,6 +18,15 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from src.drone_agent.config import Settings, get_settings
 
 
+class PolygonPoint(BaseModel):
+    """One normalized image-coordinate polygon vertex."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    x: float = Field(ge=0.0, le=1.0)
+    y: float = Field(ge=0.0, le=1.0)
+
+
 class SceneRegion(BaseModel):
     """A visually identified region in normalized frame coordinates."""
 
@@ -25,7 +34,7 @@ class SceneRegion(BaseModel):
 
     label: str
     description: str
-    polygon: list[tuple[float, float]] = Field(
+    polygon: list[PolygonPoint] = Field(
         min_length=3,
         description="Polygon vertices normalized to [0, 1] in image coordinates.",
     )
@@ -33,15 +42,8 @@ class SceneRegion(BaseModel):
 
     @field_validator("polygon")
     @classmethod
-    def validate_polygon(
-        cls, polygon: list[tuple[float, float]]
-    ) -> list[tuple[float, float]]:
-        if len(polygon) < 3:
-            raise ValueError("A region polygon needs at least three vertices.")
-        for x, y in polygon:
-            if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0):
-                raise ValueError("Polygon coordinates must be normalized to [0, 1].")
-        if len(set(polygon)) < 3:
+    def validate_polygon(cls, polygon: list[PolygonPoint]) -> list[PolygonPoint]:
+        if len({(point.x, point.y) for point in polygon}) < 3:
             raise ValueError("A region polygon needs at least three distinct vertices.")
         return polygon
 
@@ -54,8 +56,8 @@ class SceneUnderstanding(BaseModel):
     scene_description: str
     relevant_regions: list[SceneRegion] = Field(default_factory=list)
     uncertainty_notes: list[str] = Field(default_factory=list)
-    frame_width: int = Field(gt=0)
-    frame_height: int = Field(gt=0)
+    frame_width: int = Field(ge=1)
+    frame_height: int = Field(ge=1)
 
 
 SCENE_ANALYSIS_INSTRUCTIONS = """
