@@ -21,8 +21,6 @@ from src.drone_agent.config import Settings, get_settings
 class PolygonPoint(BaseModel):
     """One normalized image-coordinate polygon vertex."""
 
-    model_config = ConfigDict(extra="forbid")
-
     x: float = Field(ge=0.0, le=1.0)
     y: float = Field(ge=0.0, le=1.0)
 
