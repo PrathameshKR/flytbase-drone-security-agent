@@ -557,33 +557,35 @@ bar_mode, bar_upload, bar_run, bar_config, bar_reset = st.columns(
 )
 with bar_mode:
     source_mode = st.selectbox(
-        "Input mode", ["Video", "Telemetry", "Video + Telemetry", "Preset", "Custom"], index=0,
-        key="review_input_mode",
+        "Input mode", ["Auto-detect", "Video", "Telemetry", "Video + Telemetry", "Preset", "Custom"],
+        index=0, key="review_input_mode",
     )
     st.session_state.run_mode = source_mode
 with bar_upload:
-    if source_mode in ("Video", "Video + Telemetry"):
-        uploaded_video = st.file_uploader(
-            "Surveillance video",
-            type=["mp4", "mov", "avi", "mkv"],
-            key="review_video_upload",
-            label_visibility="visible",
-        )
-    elif source_mode == "Preset":
-        preset_name = st.selectbox(
-            "Scenario preset",
-            ["Midnight Loitering", "Repeat Garage Vehicle", "Telemetry Dropout"],
-        )
-        st.caption("Preset execution is not yet connected.")
-    else:
-        st.info("Custom frame injection is not yet connected.")
-
+    uploaded_files = st.file_uploader(
+        "Video and/or simulated telemetry",
+        type=["mp4", "mov", "avi", "mkv", "csv", "json"],
+        accept_multiple_files=True,
+        key="review_multi_input_upload",
+        help="Use this single upload control for video, telemetry CSV/JSON, or both.",
+    )
+    uploaded_video = next(
+        (item for item in uploaded_files
+         if Path(item.name).suffix.lower() in (".mp4", ".mov", ".avi", ".mkv")),
+        None,
+    )
+    telemetry_file = next(
+        (item for item in uploaded_files
+         if Path(item.name).suffix.lower() in (".csv", ".json")),
+        None,
+    )
+    st.caption("One upload control · Supports video, telemetry CSV/JSON, or both.")
 with bar_run:
     run_clicked = st.button(
         "▶ Run analysis",
         type="primary",
         use_container_width=True,
-        disabled=(source_mode in ("Video", "Video + Telemetry") and uploaded_video is None) or source_mode in ("Preset", "Custom"),
+        disabled=(not uploaded_files and source_mode not in ("Preset", "Custom")) or source_mode in ("Preset", "Custom"),
     )
 
 with bar_config:
@@ -706,7 +708,7 @@ with workspace_col:
         unsafe_allow_html=True,
     )
     
-    if run_clicked and source_mode == "Telemetry":
+    if run_clicked and (source_mode == "Telemetry" or (source_mode == "Auto-detect" and uploaded_video is None)):
         if telemetry_error or not telemetry_records:
             st.error("Upload a valid simulated telemetry CSV or JSON file before starting.")
             st.stop()
@@ -740,11 +742,14 @@ with workspace_col:
         st.session_state.video_summary = telemetry_summary
         st.rerun()
 
-    if run_clicked and source_mode == "Video + Telemetry" and not telemetry_records:
+    if run_clicked and source_mode == "Video + Telemetry" and (uploaded_video is None or not telemetry_records):
         st.error("Video + Telemetry mode requires a valid telemetry CSV or JSON file.")
         st.stop()
 
-    if run_clicked and uploaded_video is not None:
+    if run_clicked and uploaded_video is not None and source_mode in ("Auto-detect", "Video", "Video + Telemetry"):
+        if source_mode == "Video + Telemetry" and not telemetry_records:
+            st.error("Video + Telemetry mode requires both a video and a valid telemetry file.")
+            st.stop()
         if telemetry_error:
             st.error("Fix the telemetry input before starting this run.")
             st.stop()
