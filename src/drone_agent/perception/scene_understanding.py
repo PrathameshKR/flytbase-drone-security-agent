@@ -104,12 +104,15 @@ keys: scene_description, regions, uncertainty_notes.
 Each item in regions MUST contain exactly these keys:
 label, description, polygon, confidence.
 
-The polygon MUST be an array of at least three distinct [x, y] pixel-coordinate
-pairs. Coordinates must refer to the ORIGINAL supplied image, not a resized
-or imagined coordinate system. The origin is the top-left corner; x increases
-to the right and y increases downward. Keep x in [0, image_width - 1] and
-y in [0, image_height - 1]. Do not return normalized coordinates. Do not
-return box_2d, bounding boxes, or [y_min, x_min, y_max, x_max] arrays.
+The polygon MUST be an array of at least three distinct [x, y] integer pairs.
+Use a normalized coordinate scale from 0 to 1000 for BOTH axes:
+(0, 0) is the top-left corner and (1000, 1000) is the bottom-right corner.
+x increases to the right and y increases downward. Every coordinate must be
+between 0 and 1000 inclusive. Never return pixel coordinates, original-frame
+coordinates, bounding boxes, or [y_min, x_min, y_max, x_max] arrays.
+Before returning JSON, verify every vertex is within the 0–1000 range.
+If a boundary cannot be estimated reliably, omit that region and explain why
+in uncertainty_notes.
 
 confidence must be a number between 0.0 and 1.0.
 uncertainty_notes must be an array of strings. If there are no relevant
@@ -256,21 +259,15 @@ class SceneUnderstandingService:
                             f"Region {index}, vertex {point_index} coordinates "
                             "must be numeric."
                         )
-                    # Models sometimes use width/height as inclusive
-                    # maximum coordinates. Accept only this exact one-pixel
-                    # boundary convention and map it to the final valid pixel.
-                    if not (0 <= x <= width and 0 <= y <= height):
+                    if not (0 <= x <= 1000 and 0 <= y <= 1000):
                         raise SceneUnderstandingError(
                             f"Region {index} returned point ({x}, {y}) outside "
-                            f"the permitted one-pixel boundary tolerance for "
-                            f"the original frame ({width}x{height})."
+                            "the required normalized 0–1000 coordinate range."
                         )
-                    x = min(float(x), float(width - 1))
-                    y = min(float(y), float(height - 1))
                     normalized_polygon.append(
                         {
-                            "x": x / max(width - 1, 1),
-                            "y": y / max(height - 1, 1),
+                            "x": float(x) / 1000.0,
+                            "y": float(y) / 1000.0,
                         }
                     )
 
