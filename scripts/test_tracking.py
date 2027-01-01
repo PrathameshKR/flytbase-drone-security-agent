@@ -16,9 +16,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from src.drone_agent.config import get_settings
 from src.drone_agent.agent.tools.analytics import summarize_object_activity
 from src.drone_agent.agent.tools.behavior import analyze_security_events
-from src.drone_agent.perception.detectors import YOLODetector
-from src.drone_agent.perception.frame_preprocessing import FramePreprocessor
-from src.drone_agent.perception.tracking import YOLOTrackingSession
+from src.drone_agent.perception.pipeline import PerceptionPipeline
 
 
 def annotate_frame(frame, detections: list[dict], frame_number: int):
@@ -65,6 +63,17 @@ def main() -> None:
         default=None,
         help="Optional JSON file containing normalized restricted-zone polygons.",
     )
+    parser.add_argument(
+        "--operator-request",
+        default=None,
+        help="Natural-language request for optional Gemini scene understanding.",
+    )
+    parser.add_argument(
+        "--scene-every",
+        type=int,
+        default=0,
+        help="Run Gemini scene understanding every N sampled frames; 0 disables it.",
+    )
     parser.add_argument("--output", default="outputs/tracking_results.json")
     parser.add_argument(
         "--annotated-output", default="outputs/tracking_annotated.mp4"
@@ -75,22 +84,17 @@ def main() -> None:
         parser.error("--sample-interval must be greater than zero.")
     if args.max_samples < 1:
         parser.error("--max-samples must be at least 1.")
+    if args.scene_every < 0:
+        parser.error("--scene-every cannot be negative.")
+    if args.scene_every > 0 and not args.operator_request:
+        parser.error("--operator-request is required when --scene-every is greater than 0.")
 
     video_path = Path(args.video)
     if not video_path.is_file():
         raise SystemExit(f"Video file not found: {video_path}")
 
     settings = get_settings()
-    detector = YOLODetector(
-        model_path=settings.yolo_model,
-        image_size=settings.image_size,
-        confidence_threshold=settings.confidence_threshold,
-    )
-    session = YOLOTrackingSession(detector)
-    preprocessor = FramePreprocessor(
-        target_width=settings.image_size,
-        target_height=settings.image_size,
-    )
+    pipeline = PerceptionPipeline(settings=settings)
 
     capture = cv2.VideoCapture(str(video_path))
     if not capture.isOpened():
@@ -122,18 +126,38 @@ def main() -> None:
                 break
 
             timestamp = video_start_time + timedelta(seconds=target_seconds)
-            prepared = preprocessor.prepare(frame)
-            canonical_frame = prepared.image
-
-            result = session.track_frame(
-                canonical_frame,
-                frame_id=f"{video_path.stem}_{target_frame:06d}",
-                timestamp=timestamp,
+            frame_id = f"{video_path.stem}_{target_frame:06d}"
+            analyze_scene = bool(
+                args.scene_every and processed % args.scene_every == 0
             )
-            result["frame_transform"] = prepared.transform.to_dict()
+            unified = pipeline.process_frame(
+                frame,
+                frame_id=frame_id,
+                timestamp=timestamp,
+                operator_request=args.operator_request,
+                analyze_scene=analyze_scene,
+            )
+            perception = unified["object_perception"]
+            result = {
+                "detector": perception["detector"],
+                "frame_id": unified["frame_id"],
+                "timestamp": unified["timestamp"],
+                "model_load_ms": perception["model_load_ms"],
+                "inference_ms": perception["inference_ms"],
+                "detection_count": perception["detection_count"],
+                "detections": perception["detections"],
+                "tracking": perception["tracking"],
+                "frame_transform": unified["frame_transform"],
+                "scene_understanding": unified["scene_understanding"],
+                "frame_width": unified["frame_width"],
+                "frame_height": unified["frame_height"],
+                "schema_version": unified["schema_version"],
+            }
             frame_results.append(result)
             source_frame_indices.append(target_frame)
 
+            # Detection coordinates are in canonical letterboxed-frame space.
+            canonical_frame = pipeline.preprocessor.prepare(frame).image
             annotated = annotate_frame(
                 canonical_frame, result["detections"], target_frame
             )
@@ -243,6 +267,11 @@ def main() -> None:
         "video_total_frames_reported": total_frames,
         "source_frame_indices": source_frame_indices,
         "frames_processed": processed,
+        "scene_analysis_frames": [
+            item["frame_id"]
+            for item in frame_results
+            if item["scene_understanding"]["analysis_performed"]
+        ],
         "unique_track_ids": len(tracks),
         "tracks": list(tracks.values()),
         "analytics": analytics,
@@ -258,6 +287,7 @@ def main() -> None:
     print(f"Sampling interval: {args.sample_interval} second(s)")
     print(f"Effective sampling rate: {1.0 / args.sample_interval:.2f} FPS")
     print(f"Frames processed: {processed}")
+    print(f"Scene analysis frames: {len(summary['scene_analysis_frames'])}")
     print(f"Unique track IDs: {len(tracks)}")
     print(f"Unique objects in analytics: {analytics['unique_object_count']}")
     print(f"Counts by category: {analytics['counts_by_category']}")
