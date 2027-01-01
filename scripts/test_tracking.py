@@ -15,6 +15,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.drone_agent.config import get_settings
 from src.drone_agent.agent.tools.analytics import summarize_object_activity
+from src.drone_agent.agent.tools.behavior import analyze_security_events
 from src.drone_agent.perception.detectors import YOLODetector
 from src.drone_agent.perception.tracking import YOLOTrackingSession
 
@@ -57,6 +58,11 @@ def main() -> None:
     parser.add_argument(
         "--max-samples", type=int, default=3000,
         help="Maximum number of sampled frames to process (default: 3000).",
+    )
+    parser.add_argument(
+        "--zones",
+        default=None,
+        help="Optional JSON file containing normalized restricted-zone polygons.",
     )
     parser.add_argument("--output", default="outputs/tracking_results.json")
     parser.add_argument(
@@ -185,6 +191,37 @@ def main() -> None:
         }
     )
 
+    security_events = None
+    if args.zones:
+        zones_path = Path(args.zones)
+        if not zones_path.is_file():
+            raise SystemExit(f"Restricted-zone file not found: {zones_path}")
+
+        zones_config = json.loads(zones_path.read_text(encoding="utf-8"))
+        if not isinstance(zones_config, list):
+            raise SystemExit("Restricted-zone JSON must contain a list of zones.")
+
+        observations = []
+        for frame_result in frame_results:
+            for detection in frame_result["detections"]:
+                track_id = detection.get("track_id")
+                bbox = detection.get("bbox_normalized")
+                if track_id is None or bbox is None:
+                    continue
+                observations.append({
+                    "frame_id": detection["frame_id"],
+                    "timestamp": detection["timestamp"],
+                    "track_id": str(track_id),
+                    "category": detection["category"],
+                    "bbox_xyxy": bbox,
+                    "confidence": detection["confidence"],
+                })
+
+        security_events = analyze_security_events(
+            observations=observations,
+            restricted_zones=zones_config,
+        )
+
     summary = {
         "video": str(video_path),
         "model": settings.yolo_model,
@@ -198,6 +235,7 @@ def main() -> None:
         "unique_track_ids": len(tracks),
         "tracks": list(tracks.values()),
         "analytics": analytics,
+        "security_events": security_events,
         "frames": frame_results,
     }
 
@@ -212,6 +250,14 @@ def main() -> None:
     print(f"Unique track IDs: {len(tracks)}")
     print(f"Unique objects in analytics: {analytics['unique_object_count']}")
     print(f"Counts by category: {analytics['counts_by_category']}")
+    if security_events is not None:
+        print(f"Security events found: {security_events['event_count']}")
+        for event in security_events["events"]:
+            print(
+                f"  {event['event_type']} | {event['category']} "
+                f"| track {event['track_id']} | zone {event['zone_name']} "
+                f"| frame {event.get('frame_id', event.get('evidence_frame_ids', []))}"
+            )
     print(f"JSON results: {output_path.resolve()}")
     if writer is not None:
         print(f"Annotated video: {annotated_path.resolve()}")
