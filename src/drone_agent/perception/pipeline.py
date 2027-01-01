@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 
 from src.drone_agent.config import Settings, get_settings
+from src.drone_agent.perception.detectors import YOLODetector
 from src.drone_agent.perception.frame_preprocessing import (
     FramePreprocessor,
     FrameTransform,
@@ -45,7 +46,12 @@ class PerceptionPipeline:
             target_width=self.settings.image_size,
             target_height=self.settings.image_size,
         )
-        self.tracking_session = tracking_session or YOLOTrackingSession()
+        detector = YOLODetector(
+            model_path=self.settings.yolo_model,
+            image_size=self.settings.image_size,
+            confidence_threshold=self.settings.confidence_threshold,
+        )
+        self.tracking_session = tracking_session or YOLOTrackingSession(detector)
         self.scene_service = scene_service
 
     def process_frame(
@@ -116,7 +122,7 @@ class PerceptionPipeline:
             "frame_height": int(canonical_frame.shape[0]),
             "frame_transform": prepared.transform.to_dict(),
             "object_perception": {
-                "detector": tracking_result.get("detector", "yolo"),
+                "detector": tracking_result["detector"],
                 "detection_count": tracking_result["detection_count"],
                 "tracked_detection_count": tracking_result["tracking"][
                     "tracked_detection_count"
