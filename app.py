@@ -628,13 +628,17 @@ with chat_col:
         )
     with send_col:
         send_message = st.button(
-            "↑",
+            "Analyse" if uploaded_video is not None else "Send",
             type="primary",
             use_container_width=True,
             disabled=not (
                 st.session_state.chat_draft.strip() or uploaded_video is not None
             ),
-            help="Send message or analyse attached video",
+            help=(
+                "Analyse the attached video"
+                if uploaded_video is not None
+                else "Send message to the agent"
+            ),
         )
 
     if send_message and uploaded_video is not None:
