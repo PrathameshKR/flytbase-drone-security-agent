@@ -26,22 +26,30 @@ st.markdown(
     <style>
     /* Compact, restrained dark operations-console styling. */
     .block-container {
-        max-width: 1600px;
-        padding-top: 1rem !important;
-        padding-bottom: 1.5rem !important;
+        max-width: 1800px;
+        padding-top: 0.35rem !important;
+        padding-bottom: 0.35rem !important;
+        padding-left: 1.25rem !important;
+        padding-right: 1.25rem !important;
+    }
+    [data-testid="stAppViewContainer"] .main .block-container {
+        min-height: 100vh;
+    }
+    [data-testid="stVerticalBlock"] {
+        gap: 0.45rem !important;
     }
     header[data-testid="stHeader"] {
         height: 2.25rem;
         background: transparent;
     }
     h1 {
-        font-size: 1.85rem !important;
+        font-size: 1.55rem !important;
         line-height: 1.15 !important;
         letter-spacing: -0.035em;
         margin-bottom: 0.2rem !important;
     }
     h2 {
-        font-size: 1.25rem !important;
+        font-size: 0.95rem !important;
         line-height: 1.25 !important;
     }
     h3 {
@@ -60,7 +68,7 @@ st.markdown(
     div[data-testid="stVideo"] {
         width: 100% !important;
         max-width: 360px !important;
-        max-height: 34vh !important;
+        max-height: 30vh !important;
         overflow: hidden !important;
         display: flex !important;
         align-items: flex-start !important;
@@ -344,37 +352,25 @@ def process_uploaded_video(
 
 
 st.title("🚁 Drone Security Analyst")
-st.caption(
-    "Natural-language-driven surveillance analysis · "
-    "Detection, tracking, scene understanding and security events"
-)
+st.caption("Surveillance analysis · Detection · Tracking · Scene understanding · Alerts")
 
 with st.sidebar:
     st.header("Monitoring controls")
     sample_fps = st.select_slider(
-        "Sampling rate",
-        options=[1, 2, 5, 10],
-        value=1,
+        "Sampling rate", options=[1, 2, 5, 10], value=1,
         help="Frames analysed per second.",
     )
     max_samples = st.number_input(
-        "Maximum sampled frames",
-        min_value=30,
-        max_value=18000,
-        value=900,
-        step=30,
+        "Maximum sampled frames", min_value=30, max_value=18000,
+        value=900, step=30,
     )
     enable_scene_analysis = st.checkbox(
-        "Enable Gemini scene understanding",
-        value=True,
+        "Enable Gemini scene understanding", value=True,
         help="Gemini runs on selected keyframes, not every sampled frame.",
     )
     scene_every = st.number_input(
-        "Scene analysis interval (sampled frames)",
-        min_value=1,
-        max_value=300,
-        value=10,
-        disabled=not enable_scene_analysis,
+        "Scene analysis interval (sampled frames)", min_value=1,
+        max_value=300, value=10, disabled=not enable_scene_analysis,
     )
     operator_request = st.text_area(
         "Operator instruction",
@@ -382,19 +378,68 @@ with st.sidebar:
             "Describe the visible scene, identify relevant objects, and suggest "
             "areas that may require security monitoring."
         ),
-        height=110,
-        disabled=not enable_scene_analysis,
+        height=90, disabled=not enable_scene_analysis,
     )
-    st.divider()
     st.caption("Analysis only. No drone flight commands are issued.")
 
-summary_col, video_col = st.columns([1, 1.55], gap="large")
+result = st.session_state.analysis_result
+
+# Main workspace: conversation/summary on the left, video monitoring on the right.
+summary_col, video_col = st.columns([0.92, 1.08], gap="medium")
+
+with summary_col:
+    st.subheader("Video analysis")
+    if result:
+        st.markdown(st.session_state.video_summary)
+        metric_a, metric_b = st.columns(2)
+        metric_a.metric(
+            "Unique objects", result["analytics"]["unique_object_count"]
+        )
+        metric_b.metric("Frames analysed", result["frames_processed"])
+        st.caption(
+            f"Duration {result['duration_seconds']:.1f}s · "
+            f"Sampling {result['sampled_fps']} FPS"
+        )
+    else:
+        st.info("Run an analysis to see the video summary and detection statistics.")
+
+    st.subheader("Chat with agent")
+    chat_area = st.container(height=190, border=True)
+    with chat_area:
+        if not st.session_state.chat_history:
+            st.caption("Ask Gemini about the video, detections or monitoring requirements.")
+        for chat_item in st.session_state.chat_history[-8:]:
+            with st.chat_message(chat_item["role"]):
+                st.markdown(chat_item["content"])
+
+    operator_message = st.chat_input(
+        "Message the security analysis agent…",
+        key="operator_chat_input",
+    )
+    if operator_message:
+        st.session_state.chat_history.append({
+            "role": "user", "content": operator_message
+        })
+        try:
+            with st.spinner("Agent is thinking…"):
+                answer = answer_operator_message(
+                    operator_message, st.session_state.analysis_result
+                )
+            st.session_state.chat_history.append({
+                "role": "assistant", "content": answer
+            })
+        except Exception as exc:
+            st.session_state.chat_history.append({
+                "role": "assistant",
+                "content": f"Gemini chat failed: {type(exc).__name__}: {exc}",
+            })
+        st.rerun()
 
 with video_col:
     st.subheader("Video monitoring")
     uploaded_video = st.file_uploader(
-        "Upload a surveillance video",
-        type=["mp4", "mov", "avi", "mkv"],
+        "Upload video", type=["mp4", "mov", "avi", "mkv"],
+        label_visibility="collapsed",
     )
     if uploaded_video is not None:
         video_bytes = uploaded_video.getvalue()
@@ -404,19 +449,18 @@ with video_col:
         )
     else:
         video_bytes = None
-        st.info("Upload a video to begin.")
+        st.info("Upload a surveillance video.")
 
     run_clicked = st.button(
-        "Run video analysis",
-        type="primary",
-        use_container_width=True,
-        disabled=uploaded_video is None,
+        "Run video analysis", type="primary",
+        use_container_width=True, disabled=uploaded_video is None,
     )
     if run_clicked and uploaded_video is not None:
         st.session_state.active_video_name = uploaded_video.name
         st.session_state.proposed_zones = []
         st.session_state.video_summary = None
         st.session_state.analysis_result = None
+        st.session_state.chat_history = []
         try:
             with st.spinner("Loading perception models and analysing video…"):
                 result = process_uploaded_video(
@@ -431,108 +475,46 @@ with video_col:
             st.session_state.analysis_result = result
             st.session_state.video_summary = result["summary"]
             st.session_state.proposed_zones = result["proposed_zones"]
-            st.success("Video analysis completed.")
+            st.success("Analysis completed.")
+            st.rerun()
         except Exception as exc:
             st.error(f"Video analysis failed: {type(exc).__name__}: {exc}")
 
-with summary_col:
-    st.subheader("Video summary")
-    result = st.session_state.analysis_result
-    if result:
-        st.write(st.session_state.video_summary)
-        metrics = st.columns(2)
-        metrics[0].metric(
-            "Unique tracked objects",
-            result["analytics"]["unique_object_count"],
-        )
-        metrics[1].metric("Frames analysed", result["frames_processed"])
-        st.caption(
-            f"Video duration: {result['duration_seconds']:.1f}s · "
-            f"Sampling: {result['sampled_fps']} FPS"
-        )
-    else:
-        st.info("The one-line summary will appear here after video analysis.")
+st.divider()
 
-    st.divider()
-    st.subheader("Chat with Gemini")
+# Lower workspace: zone suggestions/confirmation and live event feed.
+zones_col, events_col = st.columns([1.2, 0.8], gap="medium")
+with zones_col:
+    st.subheader("Security zones")
+    proposed_col, confirmed_col = st.columns(2)
+    with proposed_col:
+        st.markdown("**Agent-proposed zones**")
+        if st.session_state.proposed_zones:
+            for zone in st.session_state.proposed_zones[:3]:
+                st.caption(
+                    f"{zone['name']} · confidence {zone['confidence']:.2f} · "
+                    f"{len(zone['polygon'])} vertices"
+                )
+        else:
+            st.caption("No proposals yet.")
+    with confirmed_col:
+        st.markdown("**Confirmed zones**")
+        if st.session_state.confirmed_zones:
+            for zone in st.session_state.confirmed_zones[:3]:
+                st.caption(zone["name"])
+        else:
+            st.caption("No active zones.")
     st.caption(
-        "Ask about the analysed video, detections, scene observations, or "
-        "monitoring requirements."
+        "Proposals are not active until operator confirmation. Camera movement "
+        "requires zones to be redrawn or reconfirmed."
     )
-    for chat_item in st.session_state.chat_history:
-        with st.chat_message(chat_item["role"]):
-            st.markdown(chat_item["content"])
 
-    operator_message = st.chat_input(
-        "Ask Gemini about this video…",
-        key="operator_chat_input",
+with events_col:
+    st.subheader("Security events")
+    st.caption(
+        "Live analysis for alerts: restricted-zone entry and loitering events "
+        "will appear here once zone confirmation and event processing are wired."
     )
-    if operator_message:
-        st.session_state.chat_history.append({
-            "role": "user",
-            "content": operator_message,
-        })
-        with st.chat_message("user"):
-            st.markdown(operator_message)
-        with st.chat_message("assistant"):
-            try:
-                with st.spinner("Gemini is thinking…"):
-                    answer = answer_operator_message(
-                        operator_message,
-                        st.session_state.analysis_result,
-                    )
-                st.markdown(answer)
-                st.session_state.chat_history.append({
-                    "role": "assistant",
-                    "content": answer,
-                })
-            except Exception as exc:
-                error_message = f"Gemini chat failed: {type(exc).__name__}: {exc}"
-                st.error(error_message)
-                st.session_state.chat_history.append({
-                    "role": "assistant",
-                    "content": error_message,
-                })
-
-st.divider()
-st.subheader("Security zones")
-zone_col1, zone_col2 = st.columns(2)
-with zone_col1:
-    st.markdown("**Gemini-proposed zones**")
-    if st.session_state.proposed_zones:
-        for zone in st.session_state.proposed_zones:
-            st.write(
-                f"**{zone['name']}** · confidence {zone['confidence']:.2f}"
-            )
-            st.caption(zone["description"])
-            st.caption(f"{len(zone['polygon'])} polygon vertices · not active")
-    else:
-        st.info("No proposed zones available yet.")
-
-with zone_col2:
-    st.markdown("**Operator-confirmed zones**")
-    if st.session_state.confirmed_zones:
-        for zone in st.session_state.confirmed_zones:
-            st.write(f"**{zone['name']}**")
-    else:
-        st.info("No active zones. Suggestions are not activated automatically.")
-
-if result and result["scene_errors"]:
-    with st.expander("Scene-analysis warnings"):
-        for warning in result["scene_errors"]:
-            st.warning(warning)
-
-st.warning(
-    "Camera movement limitation: polygons remain fixed in image coordinates. "
-    "If the camera view changes, the operator must redraw or reconfirm zones."
-)
-
-st.divider()
-st.subheader("Security events")
-st.info(
-    "Restricted-zone entry and loitering analysis will be connected after "
-    "operator polygon drawing and zone confirmation are implemented."
-)
 
 with st.expander("Analysis architecture"):
     st.markdown(
