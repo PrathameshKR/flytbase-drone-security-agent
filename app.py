@@ -577,7 +577,7 @@ st.markdown(
         display: none !important;
     }
     [data-testid="stFileUploaderDropzone"]::after {
-        content: "One upload control · Supports video, telemetry CSV/JSON, or both";
+        content: "Supports video, telemetry CSV/JSON, or both";
         display: block;
         color: #b8c0c4;
         font-size: 0.82rem;
