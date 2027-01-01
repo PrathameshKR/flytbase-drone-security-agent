@@ -67,10 +67,12 @@ match the operator's description.
 
 For each candidate region:
 - Give a short label and visual description.
-- Return a polygon around the visible region using normalized image
-  coordinates (x and y each from 0.0 to 1.0).
+- Return polygon vertices as [x, y] integer pixel-coordinate pairs in the
+  ORIGINAL supplied image dimensions stated below. Do not use a resized,
+  rotated, landscape, or 1000-point coordinate system.
 - Use image coordinates: origin at top-left, x increases right, y increases down.
-- Include at least three distinct vertices and keep the polygon inside the frame.
+- Keep every x between 0 and width-1 and every y between 0 and height-1.
+- Include at least three distinct vertices.
 - Estimate confidence from 0.0 to 1.0.
 
 Do not invent hidden boundaries or claim that a region is legally restricted.
@@ -134,7 +136,8 @@ class SceneUnderstandingService:
             f"{SCENE_ANALYSIS_INSTRUCTIONS}\n\n"
             f"Operator's requested area or objective: {request}\n"
             f"Image dimensions: width={width}, height={height}. "
-            "Return polygons in normalized coordinates."
+            "Polygon coordinates MUST be pixel coordinates in this original frame. "
+            "Return each vertex as a two-number array [x, y], not an object."
         )
 
         try:
@@ -178,6 +181,29 @@ class SceneUnderstandingService:
                 raise SceneUnderstandingError(
                     "Gemini returned JSON in an unsupported shape; expected an object or region list."
                 )
+
+            # Gemini returns [x, y] pixel pairs. Convert them to normalized
+            # PolygonPoint objects only after checking against the original frame.
+            regions = payload.get("relevant_regions", []) if isinstance(payload, dict) else []
+            for region in regions:
+                polygon = region.get("polygon", [])
+                normalized_polygon = []
+                for point in polygon:
+                    if not isinstance(point, (list, tuple)) or len(point) != 2:
+                        raise SceneUnderstandingError(
+                            "Gemini polygon vertices must be [x, y] pixel-coordinate pairs."
+                        )
+                    x, y = float(point[0]), float(point[1])
+                    if not (0 <= x < width and 0 <= y < height):
+                        raise SceneUnderstandingError(
+                            f"Gemini returned polygon point ({x}, {y}) outside "
+                            f"the original frame bounds ({width}x{height}). "
+                            "The candidate polygon was rejected rather than rescaled."
+                        )
+                    normalized_polygon.append(
+                        {"x": x / max(width - 1, 1), "y": y / max(height - 1, 1)}
+                    )
+                region["polygon"] = normalized_polygon
 
             result = SceneUnderstanding.model_validate(payload)
             if result.frame_width != width or result.frame_height != height:
