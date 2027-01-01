@@ -505,49 +505,87 @@ with st.sidebar:
 
 result = st.session_state.analysis_result
 
-# Main workspace: conversation/summary on the left, video monitoring on the right.
-summary_col, video_col = st.columns([0.92, 1.08], gap="medium")
+# Integrated conversation and video-analysis workspace.
+chat_col, video_col = st.columns([1, 1.08], gap="medium")
 
-with summary_col:
-    st.subheader("Video analysis")
-    if result:
-        st.markdown(st.session_state.video_summary)
-        metric_a, metric_b = st.columns(2)
-        metric_a.metric(
-            "Unique objects", result["analytics"]["unique_object_count"]
-        )
-        metric_b.metric("Frames analysed", result["frames_processed"])
-        st.caption(
-            f"Duration {result['duration_seconds']:.1f}s · "
-            f"Sampling {result['sampled_fps']} FPS"
-        )
-    else:
-        st.info("Run an analysis to see the video summary and detection statistics.")
-
+with chat_col:
     st.subheader("Chat with agent")
-    chat_area = st.container(height=185, border=True)
+    st.caption("Upload a video, ask a question, or instruct the agent to analyse it.")
+
+    chat_area = st.container(height=205, border=True)
     with chat_area:
         if not st.session_state.chat_history:
-            st.markdown("**Ask about this video**")
+            st.markdown("**Ask about your surveillance video**")
             st.caption(
-                "Choose a suggested question or write your own instruction "
-                "to investigate the current video."
+                "Attach a video below and run analysis, or start with a "
+                "question about the current analysis."
             )
         for chat_item in st.session_state.chat_history[-8:]:
             with st.chat_message(chat_item["role"]):
                 st.markdown(chat_item["content"])
 
-    if "show_chat_suggestions" not in st.session_state:
-        st.session_state.show_chat_suggestions = True
+    uploaded_video = st.file_uploader(
+        "Attach surveillance video",
+        type=["mp4", "mov", "avi", "mkv"],
+        key="chat_video_upload",
+        help="Upload a video here, then run analysis without leaving the chat.",
+    )
+    if uploaded_video is not None:
+        st.caption(
+            f"Attached: {uploaded_video.name} · "
+            f"{uploaded_video.size / (1024 * 1024):.1f} MB"
+        )
+
+    action_col, spacer_col = st.columns([1.5, 2.5])
+    with action_col:
+        run_clicked = st.button(
+            "▶  Analyse video",
+            type="primary",
+            use_container_width=True,
+            disabled=uploaded_video is None,
+        )
+
+    if run_clicked and uploaded_video is not None:
+        video_bytes = uploaded_video.getvalue()
+        st.session_state.active_video_name = uploaded_video.name
+        st.session_state.proposed_zones = []
+        st.session_state.video_summary = None
+        st.session_state.analysis_result = None
+        st.session_state.chat_history = []
+        try:
+            with st.spinner("Agent is analysing the uploaded video…"):
+                analysis = process_uploaded_video(
+                    video_bytes,
+                    Path(uploaded_video.name).suffix or ".mp4",
+                    sample_fps=int(sample_fps),
+                    max_samples=int(max_samples),
+                    enable_scene_analysis=enable_scene_analysis,
+                    scene_every=int(scene_every),
+                    operator_request=operator_request,
+                )
+            st.session_state.analysis_result = analysis
+            st.session_state.video_summary = analysis["summary"]
+            st.session_state.proposed_zones = analysis["proposed_zones"]
+            st.session_state.analysed_video_bytes = video_bytes
+            st.session_state.analysed_video_name = uploaded_video.name
+            st.session_state.chat_history.append({
+                "role": "assistant",
+                "content": (
+                    "Video analysis completed. " + analysis["summary"]
+                ),
+            })
+            st.rerun()
+        except Exception as exc:
+            st.error(f"Video analysis failed: {type(exc).__name__}: {exc}")
+
     if "chat_draft" not in st.session_state:
         st.session_state.chat_draft = ""
-
-    if st.session_state.show_chat_suggestions and not st.session_state.chat_history:
+    if not st.session_state.chat_history:
         st.caption("SUGGESTED QUESTIONS")
         suggestions = [
             "Summarise what is happening in this video",
             "What objects and vehicles were detected?",
-            "Identify areas that may need security monitoring",
+            "Which areas may need security monitoring?",
             "Explain any unusual activity visible in the video",
         ]
         for row_start in (0, 2):
@@ -567,13 +605,12 @@ with summary_col:
         st.text_input(
             "Ask a question",
             key="chat_draft",
-            placeholder="Ask a question about this video…",
+            placeholder="Ask the agent about this video…",
             label_visibility="collapsed",
         )
     with send_col:
         send_message = st.button(
-            "Ask Gemini",
-            type="primary",
+            "Send",
             use_container_width=True,
             disabled=not st.session_state.chat_draft.strip(),
         )
@@ -600,49 +637,28 @@ with summary_col:
         st.rerun()
 
 with video_col:
-    st.subheader("Video monitoring")
-    uploaded_video = st.file_uploader(
-        "Upload video", type=["mp4", "mov", "avi", "mkv"],
-        label_visibility="collapsed",
-    )
-    if uploaded_video is not None:
-        video_bytes = uploaded_video.getvalue()
-        st.video(video_bytes, width=220)
-        st.caption(
-            f"{uploaded_video.name} · {len(video_bytes) / (1024 * 1024):.1f} MB"
-        )
+    st.subheader("Analysed video")
+    if st.session_state.get("analysed_video_bytes"):
+        st.caption(st.session_state.get("analysed_video_name", "Processed video"))
+        st.video(st.session_state.analysed_video_bytes, width=220)
+        analysis = st.session_state.analysis_result
+        if analysis:
+            metric_a, metric_b = st.columns(2)
+            metric_a.metric(
+                "Unique objects", analysis["analytics"]["unique_object_count"]
+            )
+            metric_b.metric("Frames analysed", analysis["frames_processed"])
+            st.caption(
+                f"Duration {analysis['duration_seconds']:.1f}s · "
+                f"Sampling {analysis['sampled_fps']} FPS"
+            )
+            st.markdown("**Video summary**")
+            st.write(analysis["summary"])
     else:
-        video_bytes = None
-        st.info("Upload a surveillance video.")
-
-    run_clicked = st.button(
-        "Run video analysis", type="primary",
-        use_container_width=True, disabled=uploaded_video is None,
-    )
-    if run_clicked and uploaded_video is not None:
-        st.session_state.active_video_name = uploaded_video.name
-        st.session_state.proposed_zones = []
-        st.session_state.video_summary = None
-        st.session_state.analysis_result = None
-        st.session_state.chat_history = []
-        try:
-            with st.spinner("Loading perception models and analysing video…"):
-                result = process_uploaded_video(
-                    video_bytes,
-                    Path(uploaded_video.name).suffix or ".mp4",
-                    sample_fps=int(sample_fps),
-                    max_samples=int(max_samples),
-                    enable_scene_analysis=enable_scene_analysis,
-                    scene_every=int(scene_every),
-                    operator_request=operator_request,
-                )
-            st.session_state.analysis_result = result
-            st.session_state.video_summary = result["summary"]
-            st.session_state.proposed_zones = result["proposed_zones"]
-            st.success("Analysis completed.")
-            st.rerun()
-        except Exception as exc:
-            st.error(f"Video analysis failed: {type(exc).__name__}: {exc}")
+        st.info(
+            "Your analysed video will appear here after you attach a video "
+            "in chat and run analysis."
+        )
 
 st.divider()
 
