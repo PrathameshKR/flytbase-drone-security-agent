@@ -555,6 +555,12 @@ chat_col, video_col = st.columns([1, 1.08], gap="medium")
 with chat_col:
     st.subheader("Chat with agent")
 
+    if "chat_input_version" not in st.session_state:
+        st.session_state.chat_input_version = 0
+    chat_input_key = f"chat_draft_{st.session_state.chat_input_version}"
+    if chat_input_key not in st.session_state:
+        st.session_state[chat_input_key] = ""
+
     chat_area = st.container(height=285, border=True)
     with chat_area:
         if not st.session_state.chat_history:
@@ -583,12 +589,6 @@ with chat_col:
                 ):
                     st.session_state[chat_input_key] = suggestion
                     st.rerun()
-
-    if "chat_input_version" not in st.session_state:
-        st.session_state.chat_input_version = 0
-    chat_input_key = f"chat_draft_{st.session_state.chat_input_version}"
-    if chat_input_key not in st.session_state:
-        st.session_state[chat_input_key] = ""
 
     if "upload_widget_version" not in st.session_state:
         st.session_state.upload_widget_version = 0
