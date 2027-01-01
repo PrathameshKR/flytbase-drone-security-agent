@@ -8,3 +8,6 @@ google-genai==3.12.0
 # Structured mission plans and runtime configuration
 pydantic>=2.11,<3.0
 python-dotenv>=1.0,<2.0
+
+# Computer-vision detection backends (YOLO and YOLO-World)
+ultralytics==8.3.40
