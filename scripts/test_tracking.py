@@ -1,4 +1,4 @@
-"""Run standard YOLO + ByteTrack on a local video and save JSON results."""
+"""Run standard YOLO + ByteTrack on a video sampled at a fixed interval."""
 
 from __future__ import annotations
 
@@ -20,14 +20,20 @@ from src.drone_agent.perception.tracking import YOLOTrackingSession
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Smoke-test YOLO + ByteTrack on a local video."
+        description="Smoke-test YOLO + ByteTrack on sampled video frames."
     )
     parser.add_argument("--video", required=True, help="Path to a video file.")
     parser.add_argument(
-        "--max-frames",
+        "--sample-interval",
+        type=float,
+        default=1.0,
+        help="Seconds between processed frames (default: 1.0 = 1 FPS).",
+    )
+    parser.add_argument(
+        "--max-samples",
         type=int,
         default=300,
-        help="Maximum sequential frames to process (default: 300).",
+        help="Maximum number of sampled frames to process (default: 300).",
     )
     parser.add_argument(
         "--output",
@@ -36,8 +42,10 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if args.max_frames < 1:
-        parser.error("--max-frames must be at least 1.")
+    if args.sample_interval <= 0:
+        parser.error("--sample-interval must be greater than zero.")
+    if args.max_samples < 1:
+        parser.error("--max-samples must be at least 1.")
 
     video_path = Path(args.video)
     if not video_path.is_file():
@@ -57,33 +65,43 @@ def main() -> None:
 
     fps = float(capture.get(cv2.CAP_PROP_FPS) or 0.0)
     if fps <= 0:
-        fps = 30.0
+        capture.release()
+        raise SystemExit("Could not determine a valid video FPS.")
+
     total_frames = int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
     video_start_time = datetime.now(timezone.utc)
     frame_results = []
     processed = 0
+    source_frame_indices = []
 
     try:
-        while processed < args.max_frames:
+        while processed < args.max_samples:
+            target_seconds = processed * args.sample_interval
+            target_frame = int(round(target_seconds * fps))
+            if total_frames and target_frame >= total_frames:
+                break
+
+            # Seek to the source frame corresponding to each sampling instant.
+            capture.set(cv2.CAP_PROP_POS_FRAMES, target_frame)
             ok, frame = capture.read()
             if not ok:
                 break
 
-            timestamp = video_start_time + timedelta(seconds=processed / fps)
+            timestamp = video_start_time + timedelta(seconds=target_seconds)
             result = session.track_frame(
                 frame,
-                frame_id=f"{video_path.stem}_{processed:06d}",
+                frame_id=f"{video_path.stem}_{target_frame:06d}",
                 timestamp=timestamp,
             )
             frame_results.append(result)
+            source_frame_indices.append(target_frame)
             processed += 1
 
-            if processed % 30 == 0:
-                print(
-                    f"Processed {processed} frames; "
-                    f"latest detections={result['detection_count']}; "
-                    f"tracked={result['tracking']['tracked_detection_count']}"
-                )
+            print(
+                f"Sample {processed}: source frame {target_frame}; "
+                f"detections={result['detection_count']}; "
+                f"tracked={result['tracking']['tracked_detection_count']}"
+            )
     finally:
         capture.release()
 
@@ -110,8 +128,11 @@ def main() -> None:
         "video": str(video_path),
         "model": settings.yolo_model,
         "tracker": "bytetrack.yaml",
+        "sampling_interval_seconds": args.sample_interval,
+        "effective_sampling_fps": round(1.0 / args.sample_interval, 3),
         "video_fps_reported": round(fps, 3),
         "video_total_frames_reported": total_frames,
+        "source_frame_indices": source_frame_indices,
         "frames_processed": processed,
         "unique_track_ids": len(tracks),
         "tracks": list(tracks.values()),
@@ -123,6 +144,7 @@ def main() -> None:
     output_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
     print("\nTracking test complete.")
+    print(f"Sampling interval: {args.sample_interval} second(s)")
     print(f"Frames processed: {processed}")
     print(f"Unique track IDs: {len(tracks)}")
     print(f"JSON results: {output_path.resolve()}")
