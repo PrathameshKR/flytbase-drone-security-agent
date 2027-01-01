@@ -581,11 +581,14 @@ with chat_col:
                     key=f"chat_suggestion_{index}",
                     use_container_width=True,
                 ):
-                    st.session_state.chat_draft = suggestion
+                    st.session_state[chat_input_key] = suggestion
                     st.rerun()
 
-    if "chat_draft" not in st.session_state:
-        st.session_state.chat_draft = ""
+    if "chat_input_version" not in st.session_state:
+        st.session_state.chat_input_version = 0
+    chat_input_key = f"chat_draft_{st.session_state.chat_input_version}"
+    if chat_input_key not in st.session_state:
+        st.session_state[chat_input_key] = ""
 
     if "upload_widget_version" not in st.session_state:
         st.session_state.upload_widget_version = 0
@@ -627,7 +630,7 @@ with chat_col:
     with input_col:
         st.text_input(
             "Ask a question",
-            key="chat_draft",
+            key=chat_input_key,
             placeholder="Message the security analysis agent…",
             label_visibility="collapsed",
         )
@@ -637,7 +640,7 @@ with chat_col:
             type="primary",
             use_container_width=True,
             disabled=not (
-                st.session_state.chat_draft.strip() or uploaded_video is not None
+                st.session_state[chat_input_key].strip() or uploaded_video is not None
             ),
             help=(
                 "Analyse the attached video"
@@ -686,11 +689,11 @@ with chat_col:
             st.error(f"Video analysis failed: {type(exc).__name__}: {exc}")
 
     elif send_message:
-        operator_message = st.session_state.chat_draft.strip()
+        operator_message = st.session_state[chat_input_key].strip()
         st.session_state.chat_history.append({
             "role": "user", "content": operator_message
         })
-        st.session_state.chat_draft = ""
+        st.session_state.chat_input_version += 1
         try:
             with st.spinner("Agent is thinking…"):
                 answer = answer_operator_message(
