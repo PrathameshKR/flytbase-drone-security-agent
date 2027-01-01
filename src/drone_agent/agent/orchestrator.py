@@ -119,6 +119,16 @@ class MissionOrchestrator:
                 f"current status is {state.status.value}."
             )
 
+        if state.plan.clarifying_questions:
+            raise MissionOrchestrationError(
+                "Mission requires operator clarification before execution: "
+                + " ".join(state.plan.clarifying_questions)
+            )
+        if not state.plan.steps:
+            raise MissionOrchestrationError(
+                "Mission has no executable steps."
+            )
+
         try:
             prepared_steps = []
             for step in state.plan.steps:
