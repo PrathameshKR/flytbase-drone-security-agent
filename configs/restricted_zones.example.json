@@ -1,0 +1,27 @@
+[
+  {
+    "zone_id": "zone_1",
+    "name": "Example restricted area",
+    "polygon": [
+      [
+        0.35,
+        0.3
+      ],
+      [
+        0.65,
+        0.3
+      ],
+      [
+        0.65,
+        0.7
+      ],
+      [
+        0.35,
+        0.7
+      ]
+    ],
+    "alert_on_entry": true,
+    "alert_on_loitering": false,
+    "severity": "high"
+  }
+]
