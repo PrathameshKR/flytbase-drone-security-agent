@@ -150,7 +150,36 @@ class SceneUnderstandingService:
                 raise SceneUnderstandingError(
                     "Gemini returned an empty scene analysis."
                 )
-            result = SceneUnderstanding.model_validate_json(output_text)
+            # Gemini JSON mode may return the region array directly instead
+            # of the complete object. Normalize that valid shape before validation.
+            try:
+                payload = json.loads(output_text)
+            except json.JSONDecodeError as exc:
+                raise SceneUnderstandingError(
+                    f"Gemini returned invalid JSON: {exc}"
+                ) from exc
+
+            if isinstance(payload, list):
+                payload = {
+                    "scene_description": (
+                        "Candidate regions identified from the supplied frame."
+                    ),
+                    "relevant_regions": payload,
+                    "uncertainty_notes": [
+                        "Gemini returned a region list rather than the full scene object."
+                    ],
+                    "frame_width": width,
+                    "frame_height": height,
+                }
+            elif isinstance(payload, dict):
+                payload.setdefault("frame_width", width)
+                payload.setdefault("frame_height", height)
+            else:
+                raise SceneUnderstandingError(
+                    "Gemini returned JSON in an unsupported shape; expected an object or region list."
+                )
+
+            result = SceneUnderstanding.model_validate(payload)
             if result.frame_width != width or result.frame_height != height:
                 raise SceneUnderstandingError(
                     "Gemini returned frame dimensions that do not match the input."
