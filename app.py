@@ -525,22 +525,65 @@ with summary_col:
         st.info("Run an analysis to see the video summary and detection statistics.")
 
     st.subheader("Chat with agent")
-    chat_area = st.container(height=190, border=True)
+    chat_area = st.container(height=185, border=True)
     with chat_area:
         if not st.session_state.chat_history:
-            st.caption("Ask Gemini about the video, detections or monitoring requirements.")
+            st.markdown("**Ask about this video**")
+            st.caption(
+                "Choose a suggested question or write your own instruction "
+                "to investigate the current video."
+            )
         for chat_item in st.session_state.chat_history[-8:]:
             with st.chat_message(chat_item["role"]):
                 st.markdown(chat_item["content"])
 
-    operator_message = st.chat_input(
-        "Message the security analysis agent…",
-        key="operator_chat_input",
-    )
-    if operator_message:
+    if "show_chat_suggestions" not in st.session_state:
+        st.session_state.show_chat_suggestions = True
+    if "chat_draft" not in st.session_state:
+        st.session_state.chat_draft = ""
+
+    if st.session_state.show_chat_suggestions and not st.session_state.chat_history:
+        st.caption("SUGGESTED QUESTIONS")
+        suggestions = [
+            "Summarise what is happening in this video",
+            "What objects and vehicles were detected?",
+            "Identify areas that may need security monitoring",
+            "Explain any unusual activity visible in the video",
+        ]
+        for row_start in (0, 2):
+            suggestion_cols = st.columns(2)
+            for offset, col in enumerate(suggestion_cols):
+                suggestion = suggestions[row_start + offset]
+                with col:
+                    if st.button(
+                        suggestion,
+                        key=f"suggested_prompt_{row_start + offset}",
+                        use_container_width=True,
+                    ):
+                        st.session_state.chat_draft = suggestion
+
+    input_col, send_col = st.columns([5, 1], vertical_alignment="bottom")
+    with input_col:
+        st.text_input(
+            "Ask a question",
+            key="chat_draft",
+            placeholder="Ask a question about this video…",
+            label_visibility="collapsed",
+        )
+    with send_col:
+        send_message = st.button(
+            "Ask Gemini",
+            type="primary",
+            use_container_width=True,
+            disabled=not st.session_state.chat_draft.strip(),
+        )
+
+    if send_message:
+        operator_message = st.session_state.chat_draft.strip()
         st.session_state.chat_history.append({
             "role": "user", "content": operator_message
         })
+        st.session_state.chat_draft = ""
         try:
             with st.spinner("Agent is thinking…"):
                 answer = answer_operator_message(
