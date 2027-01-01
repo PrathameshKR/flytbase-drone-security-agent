@@ -108,11 +108,16 @@ st.markdown(
     }
     /* Make the main reviewer navigation easier to notice and scan. */
     [data-testid="stTabs"] [role="tablist"] {
+        display: flex !important;
+        width: 100% !important;
         gap: 0.45rem !important;
         border-bottom: 1px solid #465158 !important;
         padding: 0.2rem 0 0 !important;
     }
     [data-testid="stTabs"] button[role="tab"] {
+        flex: 1 1 0 !important;
+        min-width: 0 !important;
+        justify-content: center !important;
         min-height: 3.1rem !important;
         padding: 0.75rem 1.15rem !important;
         border-radius: 0.55rem 0.55rem 0 0 !important;
