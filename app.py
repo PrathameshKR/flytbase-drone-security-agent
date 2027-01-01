@@ -556,6 +556,27 @@ operator_request = "Describe the visible scene and suggest areas requiring secur
 loitering_seconds = 30
 alert_cooldown = 60
 
+def reset_current_run() -> None:
+    """Clear run outputs and uploaded files before Streamlit rebuilds widgets."""
+    keys_to_clear = (
+        "analysis_result",
+        "video_summary",
+        "proposed_zones",
+        "confirmed_zones",
+        "active_video_name",
+        "analysed_video_bytes",
+        "analysed_video_name",
+        "current_run_id",
+        "telemetry_records",
+        "telemetry_file_name",
+        "review_multi_input_upload",
+        "qa_prompt",
+    )
+    for key in keys_to_clear:
+        st.session_state.pop(key, None)
+    st.session_state.chat_history = []
+
+
 # Keep the controls on one aligned row and give the configuration panel room.
 st.markdown(
     """
@@ -692,15 +713,12 @@ with bar_config:
         )
 
 with bar_reset:
-    if st.button("↺ Reset run", use_container_width=True):
-        for key in (
-            "analysis_result", "video_summary", "proposed_zones",
-            "analysed_video_bytes", "analysed_video_name", "current_run_id",
-            "telemetry_records", "telemetry_file_name",
-        ):
-            st.session_state.pop(key, None)
-        st.session_state.chat_history = []
-        st.rerun()
+    st.button(
+        "↺ Reset run",
+        use_container_width=True,
+        on_click=reset_current_run,
+        help="Clear the current analysis, uploaded files and conversation.",
+    )
 
 # Parse telemetry selected through the shared video/telemetry uploader.
 telemetry_records = []
