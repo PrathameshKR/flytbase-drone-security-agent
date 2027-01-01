@@ -14,6 +14,26 @@ from src.drone_agent.agent.tools.analytics import summarize_object_activity
 from src.drone_agent.config import get_settings
 from src.drone_agent.perception.pipeline import PerceptionPipeline
 
+st.markdown(
+    """
+    <style>
+    /* Keep portrait and landscape uploads within the visible dashboard area. */
+    div[data-testid="stVideo"] {
+        display: flex;
+        justify-content: flex-start;
+        align-items: flex-start;
+    }
+    div[data-testid="stVideo"] video {
+        max-height: 48vh !important;
+        max-width: 100% !important;
+        width: auto !important;
+        object-fit: contain !important;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 st.set_page_config(
     page_title="Drone Security Analyst",
     page_icon="🚁",
@@ -307,7 +327,7 @@ with left:
     )
     if uploaded_video is not None:
         video_bytes = uploaded_video.getvalue()
-        st.video(video_bytes, width=640)
+        st.video(video_bytes, width=420)
         st.caption(
             f"{uploaded_video.name} · {len(video_bytes) / (1024 * 1024):.1f} MB"
         )
