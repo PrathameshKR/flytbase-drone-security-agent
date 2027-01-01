@@ -557,12 +557,12 @@ bar_mode, bar_upload, bar_run, bar_config, bar_reset = st.columns(
 )
 with bar_mode:
     source_mode = st.selectbox(
-        "Input mode", ["Video", "Preset", "Custom"], index=0,
+        "Input mode", ["Video", "Telemetry", "Video + Telemetry", "Preset", "Custom"], index=0,
         key="review_input_mode",
     )
     st.session_state.run_mode = source_mode
 with bar_upload:
-    if source_mode == "Video":
+    if source_mode in ("Video", "Video + Telemetry"):
         uploaded_video = st.file_uploader(
             "Surveillance video",
             type=["mp4", "mov", "avi", "mkv"],
@@ -583,7 +583,7 @@ with bar_run:
         "▶ Run analysis",
         type="primary",
         use_container_width=True,
-        disabled=(source_mode != "Video" or uploaded_video is None),
+        disabled=(source_mode in ("Video", "Video + Telemetry") and uploaded_video is None) or source_mode in ("Preset", "Custom"),
     )
 
 with bar_config:
@@ -706,6 +706,44 @@ with workspace_col:
         unsafe_allow_html=True,
     )
     
+    if run_clicked and source_mode == "Telemetry":
+        if telemetry_error or not telemetry_records:
+            st.error("Upload a valid simulated telemetry CSV or JSON file before starting.")
+            st.stop()
+        telemetry_run_id = store.create_run(
+            source_mode="telemetry",
+            source_name=telemetry_file.name,
+            model_name=model_label,
+            metadata={"telemetry_file": telemetry_file.name, "telemetry_records": telemetry_records},
+        )
+        st.session_state.current_run_id = telemetry_run_id
+        st.session_state.telemetry_records = telemetry_records
+        st.session_state.telemetry_file_name = telemetry_file.name
+        store.add_event(
+            telemetry_run_id,
+            "telemetry_ingested",
+            f"Loaded {len(telemetry_records)} telemetry records from {telemetry_file.name}",
+            details={"record_count": len(telemetry_records), "file_name": telemetry_file.name},
+        )
+        telemetry_summary = (
+            f"Ingested {len(telemetry_records)} simulated telemetry records "
+            f"from {telemetry_file.name}. Telemetry is stored for review; "
+            "event rules and video-frame correlation have not yet been run."
+        )
+        store.complete_run(
+            telemetry_run_id,
+            summary=telemetry_summary,
+            metadata={"telemetry_file": telemetry_file.name,
+                      "telemetry_record_count": len(telemetry_records),
+                      "telemetry_records": telemetry_records},
+        )
+        st.session_state.video_summary = telemetry_summary
+        st.rerun()
+
+    if run_clicked and source_mode == "Video + Telemetry" and not telemetry_records:
+        st.error("Video + Telemetry mode requires a valid telemetry CSV or JSON file.")
+        st.stop()
+
     if run_clicked and uploaded_video is not None:
         if telemetry_error:
             st.error("Fix the telemetry input before starting this run.")
