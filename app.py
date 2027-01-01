@@ -108,18 +108,21 @@ st.markdown(
     }
     /* Make the main reviewer navigation easier to notice and scan. */
     [data-testid="stTabs"] [role="tablist"] {
-        display: flex !important;
+        display: grid !important;
+        grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+        align-items: stretch !important;
         width: 100% !important;
-        gap: 0.45rem !important;
+        column-gap: 1.25rem !important;
         border-bottom: 1px solid #465158 !important;
-        padding: 0.2rem 0 0 !important;
+        padding: 0.35rem 0 0.55rem !important;
     }
     [data-testid="stTabs"] button[role="tab"] {
-        flex: 1 1 0 !important;
+        display: flex !important;
+        width: 100% !important;
         min-width: 0 !important;
         justify-content: center !important;
-        min-height: 3.1rem !important;
-        padding: 0.75rem 1.15rem !important;
+        min-height: 3.35rem !important;
+        padding: 0.85rem 1.4rem !important;
         border-radius: 0.55rem 0.55rem 0 0 !important;
         color: #d4dcdf !important;
         font-size: 0.98rem !important;
