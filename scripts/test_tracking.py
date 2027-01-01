@@ -17,6 +17,7 @@ from src.drone_agent.config import get_settings
 from src.drone_agent.agent.tools.analytics import summarize_object_activity
 from src.drone_agent.agent.tools.behavior import analyze_security_events
 from src.drone_agent.perception.detectors import YOLODetector
+from src.drone_agent.perception.frame_preprocessing import FramePreprocessor
 from src.drone_agent.perception.tracking import YOLOTrackingSession
 
 
@@ -86,6 +87,10 @@ def main() -> None:
         confidence_threshold=settings.confidence_threshold,
     )
     session = YOLOTrackingSession(detector)
+    preprocessor = FramePreprocessor(
+        target_width=settings.image_size,
+        target_height=settings.image_size,
+    )
 
     capture = cv2.VideoCapture(str(video_path))
     if not capture.isOpened():
@@ -117,15 +122,21 @@ def main() -> None:
                 break
 
             timestamp = video_start_time + timedelta(seconds=target_seconds)
+            prepared = preprocessor.prepare(frame)
+            canonical_frame = prepared.image
+
             result = session.track_frame(
-                frame,
+                canonical_frame,
                 frame_id=f"{video_path.stem}_{target_frame:06d}",
                 timestamp=timestamp,
             )
+            result["frame_transform"] = prepared.transform.to_dict()
             frame_results.append(result)
             source_frame_indices.append(target_frame)
 
-            annotated = annotate_frame(frame, result["detections"], target_frame)
+            annotated = annotate_frame(
+                canonical_frame, result["detections"], target_frame
+            )
             if writer is None:
                 annotated_path.parent.mkdir(parents=True, exist_ok=True)
                 height, width = annotated.shape[:2]
