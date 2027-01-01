@@ -560,24 +560,29 @@ with chat_col:
         if not st.session_state.chat_history:
             st.markdown("### Ask about this video")
             st.caption("Choose a prompt to get started, or type your own question below.")
-            suggestions = [
-                "Summarise what is happening in this video",
-                "What objects and vehicles were detected?",
-                "Which areas may need security monitoring?",
-                "Explain any unusual activity visible in the video",
-            ]
-            for suggestion in suggestions:
-                if st.button(
-                    suggestion,
-                    key=f"chat_suggestion_{suggestions.index(suggestion)}",
-                    use_container_width=True,
-                ):
-                    st.session_state.chat_draft = suggestion
-                    st.rerun()
 
         for chat_item in st.session_state.chat_history[-10:]:
             with st.chat_message(chat_item["role"]):
                 st.markdown(chat_item["content"])
+
+        # Keep starter prompts visible throughout the conversation.
+        st.markdown("**Suggested prompts**")
+        suggestions = [
+            "Summarise what is happening in this video",
+            "What objects and vehicles were detected?",
+            "Which areas may need security monitoring?",
+            "Explain any unusual activity visible in the video",
+        ]
+        suggestion_cols = st.columns(2)
+        for index, suggestion in enumerate(suggestions):
+            with suggestion_cols[index % 2]:
+                if st.button(
+                    suggestion,
+                    key=f"chat_suggestion_{index}",
+                    use_container_width=True,
+                ):
+                    st.session_state.chat_draft = suggestion
+                    st.rerun()
 
     if "chat_draft" not in st.session_state:
         st.session_state.chat_draft = ""
@@ -649,16 +654,23 @@ with chat_col:
         st.session_state.analysis_result = None
         st.session_state.chat_history = []
         try:
-            with st.spinner("Agent is analysing the attached video…"):
-                analysis = process_uploaded_video(
-                    video_bytes,
-                    Path(uploaded_video.name).suffix or ".mp4",
-                    sample_fps=int(sample_fps),
-                    max_samples=int(max_samples),
-                    enable_scene_analysis=enable_scene_analysis,
-                    scene_every=int(scene_every),
-                    operator_request=operator_request,
-                )
+            with chat_area:
+                with st.chat_message("assistant"):
+                    st.markdown("**Analysing the attached video**")
+                    st.caption(
+                        f"Processing {uploaded_video.name}. "
+                        "I'll post the results here when analysis is complete."
+                    )
+                    with st.spinner("Agent is analysing the attached video…"):
+                        analysis = process_uploaded_video(
+                            video_bytes,
+                            Path(uploaded_video.name).suffix or ".mp4",
+                            sample_fps=int(sample_fps),
+                            max_samples=int(max_samples),
+                            enable_scene_analysis=enable_scene_analysis,
+                            scene_every=int(scene_every),
+                            operator_request=operator_request,
+                        )
             st.session_state.analysis_result = analysis
             st.session_state.video_summary = analysis["summary"]
             st.session_state.proposed_zones = analysis["proposed_zones"]
