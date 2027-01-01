@@ -256,15 +256,21 @@ class SceneUnderstandingService:
                             f"Region {index}, vertex {point_index} coordinates "
                             "must be numeric."
                         )
-                    if not (0 <= x < width and 0 <= y < height):
+                    # Models sometimes use width/height as inclusive
+                    # maximum coordinates. Accept only this exact one-pixel
+                    # boundary convention and map it to the final valid pixel.
+                    if not (0 <= x <= width and 0 <= y <= height):
                         raise SceneUnderstandingError(
                             f"Region {index} returned point ({x}, {y}) outside "
-                            f"the original frame bounds ({width}x{height})."
+                            f"the permitted one-pixel boundary tolerance for "
+                            f"the original frame ({width}x{height})."
                         )
+                    x = min(float(x), float(width - 1))
+                    y = min(float(y), float(height - 1))
                     normalized_polygon.append(
                         {
-                            "x": float(x) / max(width - 1, 1),
-                            "y": float(y) / max(height - 1, 1),
+                            "x": x / max(width - 1, 1),
+                            "y": y / max(height - 1, 1),
                         }
                     )
 
