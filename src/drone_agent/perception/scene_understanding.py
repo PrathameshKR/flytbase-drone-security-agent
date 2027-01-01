@@ -143,7 +143,6 @@ class SceneUnderstandingService:
                 contents=[prompt, image],
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
-                    response_schema=SceneUnderstanding,
                 ),
             )
             output_text = getattr(response, "text", None)
