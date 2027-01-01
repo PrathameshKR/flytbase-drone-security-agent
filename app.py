@@ -484,7 +484,7 @@ for key, default in {
     if key not in st.session_state:
         st.session_state[key] = default
 
-# Keep ingestion controls permanently visible beside the reviewer workspace.
+# Compact ingestion bar: keep the evidence workspace full-width.
 st.markdown(
     """
     <style>
@@ -493,76 +493,86 @@ st.markdown(
     }
     .block-container {
         max-width: 100% !important;
-        padding-left: 1rem !important;
-        padding-right: 1rem !important;
+        padding-left: 1.25rem !important;
+        padding-right: 1.25rem !important;
     }
     </style>
     """,
     unsafe_allow_html=True,
 )
-control_col, workspace_col = st.columns([1, 3], gap="large")
 
-with control_col:
-    st.markdown("### Drone Security Analyst")
-    st.caption("Reviewer workspace · Analysis only")
-    source_mode = st.selectbox(
-        "Input mode", ["Video", "Preset", "Custom"], index=0
-    )
+uploaded_video = None
+preset_name = None
+sample_fps = 1
+max_samples = 900
+enable_scene_analysis = True
+scene_every = 10
+operator_request = "Describe the visible scene and suggest areas requiring security monitoring."
+loitering_seconds = 30
+alert_cooldown = 60
+
+st.markdown("### Drone Security Analyst")
+st.caption("Reviewer workspace · Evidence-led analysis · No drone flight commands")
+bar_mode, bar_upload, bar_run, bar_config = st.columns([1.05, 2.5, 1.0, 1.15], vertical_alignment="bottom")
+with bar_mode:
+    source_mode = st.selectbox("Input mode", ["Video", "Preset", "Custom"], index=0, key="review_input_mode")
     st.session_state.run_mode = source_mode
-    if source_mode == "Preset":
+with bar_upload:
+    if source_mode == "Video":
+        uploaded_video = st.file_uploader(
+            "Surveillance video", type=["mp4", "mov", "avi", "mkv"],
+            key="review_video_upload", label_visibility="visible"
+        )
+    elif source_mode == "Preset":
         preset_name = st.selectbox(
             "Scenario preset",
             ["Midnight Loitering", "Repeat Garage Vehicle", "Telemetry Dropout"],
         )
-        st.info("Preset fixtures are being connected. No simulated findings are shown as real detections.")
-    elif source_mode == "Custom":
-        st.info("Custom frame injection is the next ingestion milestone.")
+        st.caption("Preset execution is not yet connected.")
     else:
-        uploaded_video = st.file_uploader(
-            "Upload surveillance video",
-            type=["mp4", "mov", "avi", "mkv"],
-            key="review_video_upload",
-        )
-
-    with st.expander("Ingestion and rule controls", expanded=True):
-        sample_fps = st.select_slider(
-            "Sampling FPS", options=[1, 2, 5, 10], value=1
-        )
+        st.info("Custom frame injection is not yet connected.")
+with bar_config:
+    with st.popover("⚙ Configure Run", use_container_width=True):
+        st.markdown("**Sampling**")
+        sample_fps = st.select_slider("Sampling FPS", options=[1, 2, 5, 10], value=1)
         max_samples = st.number_input(
             "Maximum frames", min_value=30, max_value=18000, value=900, step=30
         )
+        st.markdown("**Scene understanding**")
         enable_scene_analysis = st.checkbox("Gemini scene understanding", value=True)
         scene_every = st.number_input(
             "Gemini interval (sampled frames)", min_value=1, max_value=300,
             value=10, disabled=not enable_scene_analysis,
         )
         operator_request = st.text_area(
-            "Scene instruction",
-            value="Describe the visible scene and suggest areas requiring security monitoring.",
-            height=75,
+            "Scene instruction", value=operator_request, height=90,
             disabled=not enable_scene_analysis,
         )
+        st.markdown("**Alert rules**")
         loitering_seconds = st.number_input(
             "Loitering threshold (seconds)", min_value=5, max_value=600, value=30
         )
         alert_cooldown = st.number_input(
             "Alert cooldown (seconds)", min_value=0, max_value=3600, value=60
         )
+        st.caption("Rule settings are saved for the next analysis integration step.")
+with bar_run:
     run_clicked = st.button(
-        "Run analysis",
-        type="primary",
-        use_container_width=True,
+        "▶ Run analysis", type="primary", use_container_width=True,
         disabled=(source_mode != "Video" or uploaded_video is None),
     )
+
+reset_col, _ = st.columns([1, 5])
+with reset_col:
     if st.button("Reset current run", use_container_width=True):
         for key in ("analysis_result", "video_summary", "proposed_zones",
                     "analysed_video_bytes", "analysed_video_name", "current_run_id"):
             st.session_state.pop(key, None)
         st.session_state.chat_history = []
         st.rerun()
-    st.caption("No drone flight commands are issued.")
 
-
+st.divider()
+workspace_col = st.container()
 with workspace_col:
     # Header and run identity.
     current_run = (
