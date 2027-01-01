@@ -61,7 +61,7 @@ def _read_float(
 
 
 def _read_detector_mode() -> str:
-    value = (_read_secret("DETECTOR_MODE", default="yolo_world") or "yolo_world").lower()
+    value = (_read_secret("DETECTOR_MODE", default="yolo") or "yolo").lower()
     allowed = {"yolo", "yolo_world", "compare"}
     if value not in allowed:
         raise ValueError(
