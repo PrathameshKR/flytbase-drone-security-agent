@@ -44,6 +44,45 @@ def _read_int(name: str, *, default: int, minimum: int, maximum: int) -> int:
     return value
 
 
+def _read_float(
+    name: str, *, default: float, minimum: float, maximum: float
+) -> float:
+    raw_value = _read_secret(name, default=str(default))
+    try:
+        value = float(raw_value or default)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a number.") from exc
+
+    if not minimum <= value <= maximum:
+        raise ValueError(
+            f"{name} must be between {minimum} and {maximum}; got {value}."
+        )
+    return value
+
+
+def _read_detector_mode() -> str:
+    value = (_read_secret("DETECTOR_MODE", default="compare") or "compare").lower()
+    allowed = {"yolo", "yolo_world", "compare"}
+    if value not in allowed:
+        raise ValueError(
+            f"DETECTOR_MODE must be one of {sorted(allowed)}; got {value!r}."
+        )
+    return value
+
+
+def _read_world_classes() -> tuple[str, ...]:
+    raw_value = _read_secret(
+        "YOLO_WORLD_CLASSES",
+        default="person,car,bicycle,motorcycle,backpack",
+    ) or ""
+    classes = tuple(dict.fromkeys(
+        item.strip() for item in raw_value.split(",") if item.strip()
+    ))
+    if not classes:
+        raise ValueError("YOLO_WORLD_CLASSES must contain at least one class.")
+    return classes
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     """Validated runtime settings."""
@@ -52,6 +91,12 @@ class Settings:
     gemini_model: str
     gemini_reasoning_model: str | None
     max_agent_iterations: int
+    detector_mode: str
+    yolo_model: str
+    yolo_world_model: str
+    yolo_world_classes: tuple[str, ...]
+    image_size: int
+    confidence_threshold: float
 
     @property
     def has_gemini_api_key(self) -> bool:
@@ -86,5 +131,29 @@ def get_settings() -> Settings:
             default=6,
             minimum=1,
             maximum=12,
+        ),
+        detector_mode=_read_detector_mode(),
+        yolo_model=(
+            _read_secret("YOLO_MODEL", default="yolo11n.pt") or "yolo11n.pt"
+        ),
+        yolo_world_model=(
+            _read_secret(
+                "YOLO_WORLD_MODEL",
+                default="yolov8s-worldv2.pt",
+            )
+            or "yolov8s-worldv2.pt"
+        ),
+        yolo_world_classes=_read_world_classes(),
+        image_size=_read_int(
+            "IMAGE_SIZE",
+            default=640,
+            minimum=320,
+            maximum=1536,
+        ),
+        confidence_threshold=_read_float(
+            "CONFIDENCE_THRESHOLD",
+            default=0.25,
+            minimum=0.0,
+            maximum=1.0,
         ),
     )
