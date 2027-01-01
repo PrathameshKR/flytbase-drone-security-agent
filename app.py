@@ -169,6 +169,22 @@ st.markdown(
     [data-testid="stFileUploader"] section {
         padding: 0.65rem 0.8rem !important;
     }
+    /* Make the chat attachment control visibly read as an add button. */
+    [data-testid="stPopover"] > button {
+        min-width: 2.8rem !important;
+        width: 2.8rem !important;
+        height: 2.8rem !important;
+        padding: 0 !important;
+        border-radius: 0.8rem !important;
+        justify-content: center !important;
+        color: #f3f6f6 !important;
+        border: 1px solid #4a5358 !important;
+        background: #292e31 !important;
+        font-size: 1.15rem !important;
+    }
+    [data-testid="stPopover"] > button svg {
+        color: #f3f6f6 !important;
+    }
     [data-testid="stChatMessage"] {
         padding: 0.55rem 0.75rem;
         border-radius: 0.65rem;
@@ -542,7 +558,7 @@ with chat_col:
         [0.65, 5.2, 1.15], vertical_alignment="bottom"
     )
     with plus_col:
-        with st.popover("＋", help="Attach a surveillance video"):
+        with st.popover("＋", icon=":material/add:", help="Attach a surveillance video"):
             st.markdown("**Attach a video**")
             uploaded_video = st.file_uploader(
                 "Choose video",
