@@ -14,32 +14,102 @@ from src.drone_agent.agent.tools.analytics import summarize_object_activity
 from src.drone_agent.config import get_settings
 from src.drone_agent.perception.pipeline import PerceptionPipeline
 
-st.markdown(
-    """
-    <style>
-    /* Keep portrait and landscape uploads within the visible dashboard area. */
-    div[data-testid="stVideo"] {
-        display: flex;
-        justify-content: flex-start;
-        align-items: flex-start;
-    }
-    div[data-testid="stVideo"] video {
-        max-height: 48vh !important;
-        max-width: 100% !important;
-        width: auto !important;
-        object-fit: contain !important;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
 st.set_page_config(
     page_title="Drone Security Analyst",
     page_icon="🚁",
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+st.markdown(
+    """
+    <style>
+    /* Compact, restrained dark operations-console styling. */
+    .block-container {
+        max-width: 1600px;
+        padding-top: 1rem !important;
+        padding-bottom: 1.5rem !important;
+    }
+    header[data-testid="stHeader"] {
+        height: 2.25rem;
+        background: transparent;
+    }
+    h1 {
+        font-size: 1.85rem !important;
+        line-height: 1.15 !important;
+        letter-spacing: -0.035em;
+        margin-bottom: 0.2rem !important;
+    }
+    h2 {
+        font-size: 1.25rem !important;
+        line-height: 1.25 !important;
+    }
+    h3 {
+        font-size: 1.05rem !important;
+        line-height: 1.25 !important;
+    }
+    p, li, label, .stMarkdown, .stCaption {
+        font-size: 0.88rem;
+    }
+    [data-testid="stMetricValue"] {
+        font-size: 1.55rem !important;
+    }
+    [data-testid="stMetricLabel"] {
+        font-size: 0.78rem !important;
+    }
+    div[data-testid="stVideo"] {
+        width: 100% !important;
+        max-width: 360px !important;
+        max-height: 34vh !important;
+        overflow: hidden !important;
+        display: flex !important;
+        align-items: flex-start !important;
+        justify-content: flex-start !important;
+        background: #111820;
+        border: 1px solid #263746;
+        border-radius: 10px;
+    }
+    div[data-testid="stVideo"] video {
+        display: block !important;
+        width: auto !important;
+        height: auto !important;
+        max-width: 100% !important;
+        max-height: 34vh !important;
+        object-fit: contain !important;
+    }
+    div[data-testid="stVideo"] iframe {
+        max-width: 360px !important;
+        max-height: 34vh !important;
+    }
+    [data-testid="stFileUploader"] section {
+        padding: 0.65rem 0.8rem !important;
+    }
+    [data-testid="stChatMessage"] {
+        padding: 0.55rem 0.75rem;
+        border-radius: 0.65rem;
+    }
+    div.stButton > button[kind="primary"] {
+        background: #167d8d;
+        border: 1px solid #2395a5;
+        color: white;
+    }
+    div.stButton > button[kind="primary"]:hover {
+        background: #126a78;
+        border-color: #38a8b7;
+        color: white;
+    }
+    [data-testid="stAlert"] {
+        padding: 0.55rem 0.75rem;
+    }
+    hr {
+        margin: 0.8rem 0 !important;
+        border-color: #283541 !important;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 
 for key, default in {
     "proposed_zones": [],
@@ -327,7 +397,7 @@ with left:
     )
     if uploaded_video is not None:
         video_bytes = uploaded_video.getvalue()
-        st.video(video_bytes, width=420)
+        st.video(video_bytes, width=360)
         st.caption(
             f"{uploaded_video.name} · {len(video_bytes) / (1024 * 1024):.1f} MB"
         )
