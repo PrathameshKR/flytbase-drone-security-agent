@@ -67,8 +67,8 @@ st.markdown(
     }
     div[data-testid="stVideo"] {
         width: 100% !important;
-        max-width: 360px !important;
-        max-height: 30vh !important;
+        max-width: 220px !important;
+        max-height: 18vh !important;
         overflow: hidden !important;
         display: flex !important;
         align-items: flex-start !important;
@@ -82,7 +82,7 @@ st.markdown(
         width: auto !important;
         height: auto !important;
         max-width: 100% !important;
-        max-height: 34vh !important;
+        max-height: 18vh !important;
         object-fit: contain !important;
     }
     div[data-testid="stVideo"] iframe {
@@ -443,7 +443,7 @@ with video_col:
     )
     if uploaded_video is not None:
         video_bytes = uploaded_video.getvalue()
-        st.video(video_bytes, width=360)
+        st.video(video_bytes, width=220)
         st.caption(
             f"{uploaded_video.name} · {len(video_bytes) / (1024 * 1024):.1f} MB"
         )
