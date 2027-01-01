@@ -1,15 +1,17 @@
-"""Streamlit dashboard for the FlytBase Drone Security Analyst Agent.
-
-The initial dashboard provides the application shell and video intake. Perception,
-scene understanding, polygon editing, and event analysis are wired in later stages.
-"""
+"""Streamlit dashboard for video-based drone surveillance analysis."""
 
 from __future__ import annotations
 
-import io
+import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import cv2
 import streamlit as st
+
+from src.drone_agent.agent.tools.analytics import summarize_object_activity
+from src.drone_agent.config import get_settings
+from src.drone_agent.perception.pipeline import PerceptionPipeline
 
 st.set_page_config(
     page_title="Drone Security Analyst",
@@ -18,16 +20,185 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# Session state is intentionally explicit: proposed zones must never become
-# active monitoring zones until the operator confirms them.
-if "proposed_zones" not in st.session_state:
-    st.session_state.proposed_zones = []
-if "confirmed_zones" not in st.session_state:
-    st.session_state.confirmed_zones = []
-if "active_video_name" not in st.session_state:
-    st.session_state.active_video_name = None
-if "video_summary" not in st.session_state:
-    st.session_state.video_summary = None
+for key, default in {
+    "proposed_zones": [],
+    "confirmed_zones": [],
+    "active_video_name": None,
+    "video_summary": None,
+    "analysis_result": None,
+}.items():
+    if key not in st.session_state:
+        st.session_state[key] = default
+
+
+def process_uploaded_video(
+    video_bytes: bytes,
+    suffix: str,
+    *,
+    sample_fps: int,
+    max_samples: int,
+    enable_scene_analysis: bool,
+    scene_every: int,
+    operator_request: str,
+) -> dict:
+    """Run sequential YOLO + ByteTrack analysis on a bounded video sample."""
+    settings = get_settings()
+    pipeline = PerceptionPipeline(settings=settings)
+    frame_results: list[dict] = []
+    scene_errors: list[str] = []
+
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as temp_file:
+        temp_file.write(video_bytes)
+        video_path = temp_file.name
+
+    capture = cv2.VideoCapture(video_path)
+    try:
+        if not capture.isOpened():
+            raise RuntimeError("OpenCV could not open the uploaded video.")
+
+        source_fps = float(capture.get(cv2.CAP_PROP_FPS) or 0.0)
+        total_frames = int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        if source_fps <= 0 or total_frames <= 0:
+            raise RuntimeError("The uploaded video has invalid FPS or frame metadata.")
+
+        duration = total_frames / source_fps
+        interval = 1.0 / sample_fps
+        sample_count = min(max_samples, int(duration * sample_fps) + 1)
+        progress = st.progress(0, text="Starting video analysis…")
+        status = st.empty()
+        video_start = datetime.now(timezone.utc)
+
+        for sample_index in range(sample_count):
+            seconds = sample_index * interval
+            if seconds >= duration:
+                break
+            source_index = min(int(round(seconds * source_fps)), total_frames - 1)
+            capture.set(cv2.CAP_PROP_POS_FRAMES, source_index)
+            ok, frame = capture.read()
+            if not ok:
+                break
+
+            frame_id = f"sample_{sample_index:06d}"
+            timestamp = video_start + timedelta(seconds=seconds)
+            run_scene = (
+                enable_scene_analysis
+                and bool(operator_request.strip())
+                and sample_index % scene_every == 0
+            )
+            try:
+                record = pipeline.process_frame(
+                    frame,
+                    frame_id=frame_id,
+                    timestamp=timestamp,
+                    operator_request=operator_request if run_scene else None,
+                    analyze_scene=run_scene,
+                )
+                frame_results.append(record)
+            except Exception as exc:
+                # Do not silently discard a scene-analysis failure.
+                scene_errors.append(f"{frame_id}: {type(exc).__name__}: {exc}")
+                if run_scene:
+                    # The tracker has already processed this frame before the
+                    # optional Gemini call. Continue with the next sampled frame.
+                    pass
+                else:
+                    raise
+
+            progress.progress(
+                min((sample_index + 1) / max(sample_count, 1), 1.0),
+                text=f"Analysing sample {sample_index + 1}/{sample_count}",
+            )
+            status.caption(
+                f"Processed {len(frame_results)} frames · "
+                f"scene-analysis errors: {len(scene_errors)}"
+            )
+
+        progress.empty()
+        status.empty()
+    finally:
+        capture.release()
+        Path(video_path).unlink(missing_ok=True)
+
+    tracked_records = []
+    for frame in frame_results:
+        for detection in frame["object_perception"]["detections"]:
+            track_id = detection.get("track_id")
+            if track_id is None:
+                continue
+            tracked_records.append({
+                "frame_id": frame["frame_id"],
+                "timestamp": frame["timestamp"],
+                "track_id": str(track_id),
+                "category": detection["category"],
+                "confidence": detection["confidence"],
+            })
+
+    analytics = (
+        summarize_object_activity(detections=tracked_records)
+        if tracked_records
+        else {
+            "status": "no_tracked_objects",
+            "unique_object_count": 0,
+            "counts_by_category": [],
+            "objects": [],
+        }
+    )
+
+    scene_records = [
+        frame["scene_understanding"]["scene"]
+        for frame in frame_results
+        if frame["scene_understanding"].get("scene")
+    ]
+    scene_descriptions = list(dict.fromkeys(
+        scene["scene_description"].strip()
+        for scene in scene_records
+        if scene.get("scene_description", "").strip()
+    ))
+    if scene_descriptions:
+        scene_text = " ".join(scene_descriptions[:3])
+        category_counts = ", ".join(
+            f"{item['category']}: {item['unique_object_count']}"
+            for item in analytics.get("counts_by_category", [])
+        ) or "no tracked objects"
+        summary = f"{scene_text} Detected tracked objects — {category_counts}."
+    else:
+        category_counts = ", ".join(
+            f"{item['category']}: {item['unique_object_count']}"
+            for item in analytics.get("counts_by_category", [])
+        ) or "no tracked objects"
+        summary = (
+            f"Analysed {len(frame_results)} sampled frames; "
+            f"identified {analytics['unique_object_count']} unique tracked objects "
+            f"({category_counts}). Scene description was not available."
+        )
+
+    proposed_zones = []
+    if scene_records:
+        latest_scene = scene_records[-1]
+        for index, region in enumerate(latest_scene.get("regions", []), start=1):
+            proposed_zones.append({
+                "zone_id": f"proposal_{index}",
+                "name": region["label"].replace("_", " ").title(),
+                "description": region["description"],
+                "confidence": region["confidence"],
+                "polygon": [
+                    (point["x"], point["y"]) for point in region["polygon"]
+                ],
+                "source": "Gemini keyframe suggestion; operator confirmation required",
+            })
+
+    return {
+        "frames_processed": len(frame_results),
+        "analytics": analytics,
+        "scene_records": scene_records,
+        "proposed_zones": proposed_zones,
+        "summary": summary,
+        "scene_errors": scene_errors,
+        "source_fps": source_fps,
+        "duration_seconds": duration,
+        "sampled_fps": sample_fps,
+    }
+
 
 st.title("🚁 Drone Security Analyst")
 st.caption(
@@ -37,12 +208,11 @@ st.caption(
 
 with st.sidebar:
     st.header("Monitoring controls")
-    st.markdown("Configure the analysis job before processing a video.")
     sample_fps = st.select_slider(
         "Sampling rate",
         options=[1, 2, 5, 10],
         value=1,
-        help="Number of frames analysed per second. Higher rates increase compute use.",
+        help="Frames analysed per second.",
     )
     max_samples = st.number_input(
         "Maximum sampled frames",
@@ -54,7 +224,7 @@ with st.sidebar:
     enable_scene_analysis = st.checkbox(
         "Enable Gemini scene understanding",
         value=True,
-        help="Scene understanding will run on selected keyframes, not every frame.",
+        help="Gemini runs on selected keyframes, not every sampled frame.",
     )
     scene_every = st.number_input(
         "Scene analysis interval (sampled frames)",
@@ -73,103 +243,118 @@ with st.sidebar:
         disabled=not enable_scene_analysis,
     )
     st.divider()
-    st.caption("Analysis only. This application does not issue drone flight commands.")
+    st.caption("Analysis only. No drone flight commands are issued.")
 
 left, right = st.columns([1.55, 1], gap="large")
-
 with left:
     st.subheader("Video monitoring")
     uploaded_video = st.file_uploader(
         "Upload a surveillance video",
         type=["mp4", "mov", "avi", "mkv"],
-        help="Choose a video file for a bounded analysis job.",
     )
-
     if uploaded_video is not None:
-        st.session_state.active_video_name = uploaded_video.name
         video_bytes = uploaded_video.getvalue()
         st.video(video_bytes)
-        st.success(f"Video loaded: {uploaded_video.name}")
-        st.caption(f"File size: {len(video_bytes) / (1024 * 1024):.1f} MB")
-    else:
-        st.info("Upload a video to begin. Video processing is not connected yet.")
-
-    st.subheader("Analysis controls")
-    st.write(
-        f"Sampling: **{sample_fps} FPS** · "
-        f"Frame limit: **{int(max_samples):,}**"
-    )
-    if enable_scene_analysis:
-        st.write(
-            f"Gemini scene analysis: **every {int(scene_every)} sampled frames**"
+        st.caption(
+            f"{uploaded_video.name} · {len(video_bytes) / (1024 * 1024):.1f} MB"
         )
     else:
-        st.write("Gemini scene analysis: **disabled**")
+        video_bytes = None
+        st.info("Upload a video to begin.")
 
-    st.button(
+    run_clicked = st.button(
         "Run video analysis",
         type="primary",
         use_container_width=True,
         disabled=uploaded_video is None,
-        help="Video-processing integration is the next implementation milestone.",
     )
-    st.caption(
-        "The analysis button is a placeholder in this milestone; it does not "
-        "start inference yet."
-    )
+    if run_clicked and uploaded_video is not None:
+        st.session_state.active_video_name = uploaded_video.name
+        st.session_state.proposed_zones = []
+        st.session_state.video_summary = None
+        st.session_state.analysis_result = None
+        try:
+            with st.spinner("Loading perception models and analysing video…"):
+                result = process_uploaded_video(
+                    video_bytes,
+                    Path(uploaded_video.name).suffix or ".mp4",
+                    sample_fps=int(sample_fps),
+                    max_samples=int(max_samples),
+                    enable_scene_analysis=enable_scene_analysis,
+                    scene_every=int(scene_every),
+                    operator_request=operator_request,
+                )
+            st.session_state.analysis_result = result
+            st.session_state.video_summary = result["summary"]
+            st.session_state.proposed_zones = result["proposed_zones"]
+            st.success("Video analysis completed.")
+        except Exception as exc:
+            st.error(f"Video analysis failed: {type(exc).__name__}: {exc}")
 
 with right:
     st.subheader("Video summary")
-    if st.session_state.video_summary:
+    result = st.session_state.analysis_result
+    if result:
         st.write(st.session_state.video_summary)
+        metrics = st.columns(2)
+        metrics[0].metric(
+            "Unique tracked objects",
+            result["analytics"]["unique_object_count"],
+        )
+        metrics[1].metric("Frames analysed", result["frames_processed"])
+        st.caption(
+            f"Video duration: {result['duration_seconds']:.1f}s · "
+            f"Sampling: {result['sampled_fps']} FPS"
+        )
     else:
         st.info("The one-line summary will appear here after video analysis.")
 
-    st.subheader("Detection overview")
-    metric_cols = st.columns(2)
-    metric_cols[0].metric("Unique objects", "—")
-    metric_cols[1].metric("Frames analysed", "—")
-    st.caption("Detection statistics will populate after the perception pipeline is wired.")
-
 st.divider()
 st.subheader("Security zones")
-
 zone_col1, zone_col2 = st.columns(2)
 with zone_col1:
     st.markdown("**Gemini-proposed zones**")
     if st.session_state.proposed_zones:
-        st.write(st.session_state.proposed_zones)
+        for zone in st.session_state.proposed_zones:
+            st.write(
+                f"**{zone['name']}** · confidence {zone['confidence']:.2f}"
+            )
+            st.caption(zone["description"])
+            st.caption(f"{len(zone['polygon'])} polygon vertices · not active")
     else:
-        st.info("No proposed zones yet. Gemini scene analysis has not run.")
+        st.info("No proposed zones available yet.")
 
 with zone_col2:
     st.markdown("**Operator-confirmed zones**")
     if st.session_state.confirmed_zones:
-        st.write(st.session_state.confirmed_zones)
+        for zone in st.session_state.confirmed_zones:
+            st.write(f"**{zone['name']}**")
     else:
-        st.info("No active zones. Only operator-confirmed polygons will be monitored.")
+        st.info("No active zones. Suggestions are not activated automatically.")
+
+if result and result["scene_errors"]:
+    with st.expander("Scene-analysis warnings"):
+        for warning in result["scene_errors"]:
+            st.warning(warning)
 
 st.warning(
-    "Camera movement limitation: confirmed polygons remain fixed in image "
-    "coordinates. If the camera view changes, the operator must redraw or "
-    "reconfirm the affected zones."
+    "Camera movement limitation: polygons remain fixed in image coordinates. "
+    "If the camera view changes, the operator must redraw or reconfirm zones."
 )
 
 st.divider()
 st.subheader("Security events")
 st.info(
-    "Timestamped restricted-zone entry and loitering events will appear here "
-    "after confirmed-zone analysis is integrated."
+    "Restricted-zone entry and loitering analysis will be connected after "
+    "operator polygon drawing and zone confirmation are implemented."
 )
 
 with st.expander("Analysis architecture"):
     st.markdown(
         """
         - **YOLO + ByteTrack:** object detection and persistent track IDs.
-        - **Gemini:** operator-instruction interpretation and selected-keyframe
-          scene understanding.
-        - **Behaviour analysis:** rule-based restricted-zone entry and loitering.
-        - **Operator confirmation:** Gemini region suggestions are never activated
-          as restricted zones automatically.
+        - **Gemini:** selected-keyframe scene understanding and region proposals.
+        - **Behaviour analysis:** rule-based entry and loitering checks (next stage).
+        - **Operator confirmation:** proposed polygons never become active automatically.
         """
     )
