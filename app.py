@@ -8,6 +8,7 @@ from pathlib import Path
 
 import cv2
 import streamlit as st
+from google import genai
 
 from src.drone_agent.agent.tools.analytics import summarize_object_activity
 from src.drone_agent.config import get_settings
@@ -26,9 +27,61 @@ for key, default in {
     "active_video_name": None,
     "video_summary": None,
     "analysis_result": None,
+    "chat_history": [],
 }.items():
     if key not in st.session_state:
         st.session_state[key] = default
+
+
+def answer_operator_message(message: str, analysis_result: dict | None) -> str:
+    """Answer operator questions using Gemini and the current video context."""
+    settings = get_settings()
+    if not settings.has_gemini_api_key:
+        raise RuntimeError(
+            "Gemini API key is missing. Configure GEMINI_API_KEY in .env "
+            "or Streamlit Secrets."
+        )
+
+    context = "No video has been analysed in this session."
+    if analysis_result:
+        scenes = [
+            item.get("scene_description", "")
+            for item in analysis_result.get("scene_records", [])
+            if item.get("scene_description")
+        ]
+        context = {
+            "video_summary": analysis_result.get("summary"),
+            "frames_processed": analysis_result.get("frames_processed"),
+            "object_analytics": analysis_result.get("analytics"),
+            "scene_descriptions": scenes,
+            "proposed_zones": analysis_result.get("proposed_zones"),
+            "confirmed_zones": st.session_state.confirmed_zones,
+        }
+
+    transcript = "\\n".join(
+        f"{item['role'].upper()}: {item['content']}"
+        for item in st.session_state.chat_history[-12:]
+    )
+    prompt = (
+        "You are the conversational analyst in a drone surveillance analysis "
+        "application. Answer the operator clearly and concisely. Use only the "
+        "provided video-analysis context; never invent detections, timestamps, "
+        "events, or zone confirmations. Distinguish observed evidence from "
+        "uncertainty. Gemini-proposed regions are suggestions, not active zones. "
+        "The application is analysis-only and cannot control a drone.\\n\\n"
+        f"CURRENT VIDEO ANALYSIS CONTEXT:\\n{context}\\n\\n"
+        f"CONVERSATION:\\n{transcript}\\n"
+        f"OPERATOR: {message}\\nASSISTANT:"
+    )
+    client = genai.Client(api_key=settings.require_gemini_api_key())
+    response = client.models.generate_content(
+        model=settings.gemini_model,
+        contents=prompt,
+    )
+    answer = getattr(response, "text", None)
+    if not answer:
+        raise RuntimeError("Gemini returned an empty response.")
+    return answer.strip()
 
 
 def process_uploaded_video(
@@ -254,7 +307,7 @@ with left:
     )
     if uploaded_video is not None:
         video_bytes = uploaded_video.getvalue()
-        st.video(video_bytes)
+        st.video(video_bytes, width=640)
         st.caption(
             f"{uploaded_video.name} · {len(video_bytes) / (1024 * 1024):.1f} MB"
         )
@@ -308,6 +361,47 @@ with right:
         )
     else:
         st.info("The one-line summary will appear here after video analysis.")
+
+    st.divider()
+    st.subheader("Chat with Gemini")
+    st.caption(
+        "Ask about the analysed video, detections, scene observations, or "
+        "monitoring requirements."
+    )
+    for chat_item in st.session_state.chat_history:
+        with st.chat_message(chat_item["role"]):
+            st.markdown(chat_item["content"])
+
+    operator_message = st.chat_input(
+        "Ask Gemini about this video…",
+        key="operator_chat_input",
+    )
+    if operator_message:
+        st.session_state.chat_history.append({
+            "role": "user",
+            "content": operator_message,
+        })
+        with st.chat_message("user"):
+            st.markdown(operator_message)
+        with st.chat_message("assistant"):
+            try:
+                with st.spinner("Gemini is thinking…"):
+                    answer = answer_operator_message(
+                        operator_message,
+                        st.session_state.analysis_result,
+                    )
+                st.markdown(answer)
+                st.session_state.chat_history.append({
+                    "role": "assistant",
+                    "content": answer,
+                })
+            except Exception as exc:
+                error_message = f"Gemini chat failed: {type(exc).__name__}: {exc}"
+                st.error(error_message)
+                st.session_state.chat_history.append({
+                    "role": "assistant",
+                    "content": error_message,
+                })
 
 st.divider()
 st.subheader("Security zones")
