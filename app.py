@@ -610,20 +610,40 @@ st.markdown(
         overflow: hidden;
         text-overflow: ellipsis;
     }
-    /* Once a file is selected, give the filename chip the full dropzone width. */
-    [data-testid="stFileUploaderDropzone"]:has([data-testid="stFileUploaderFile"])::after {
-        display: none !important;
-        content: none !important;
-    }
-    [data-testid="stFileUploaderDropzone"]:has([data-testid="stFileUploaderFile"]) {
-        justify-content: flex-start !important;
-        overflow: hidden !important;
-    }
-    [data-testid="stFileUploaderDropzone"] [data-testid="stFileUploaderFile"] {
-        max-width: calc(100% - 0.5rem) !important;
+    /* Constrain the whole uploader, including Streamlit's selected-file row.
+       The selected file is rendered outside the dropzone in some Streamlit versions. */
+    [data-testid="stFileUploader"] {
+        width: 100% !important;
         min-width: 0 !important;
-        flex: 0 1 auto !important;
+        max-width: 100% !important;
         overflow: hidden !important;
+    }
+    [data-testid="stFileUploader"]:has([data-testid="stFileUploaderFile"]) section {
+        height: auto !important;
+        min-height: 52px !important;
+        max-height: 52px !important;
+        overflow: hidden !important;
+    }
+    [data-testid="stFileUploader"] [data-testid="stFileUploaderFile"] {
+        box-sizing: border-box !important;
+        display: flex !important;
+        width: fit-content !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
+        overflow: hidden !important;
+        margin: 0.25rem 0 !important;
+    }
+    [data-testid="stFileUploader"] [data-testid="stFileUploaderFile"] > div {
+        min-width: 0 !important;
+        max-width: 100% !important;
+        overflow: hidden !important;
+    }
+    [data-testid="stFileUploader"] [data-testid="stFileUploaderFile"] span {
+        min-width: 0 !important;
+        max-width: 100% !important;
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
+        white-space: nowrap !important;
     }
     @media (max-width: 900px) {
         [data-testid="stFileUploaderDropzone"]::after {
