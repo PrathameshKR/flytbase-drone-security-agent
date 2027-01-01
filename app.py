@@ -106,6 +106,40 @@ st.markdown(
         background: #43c8ae;
         margin: 0 0.35rem 1px 0;
     }
+    /* Make the main reviewer navigation easier to notice and scan. */
+    [data-testid="stTabs"] [role="tablist"] {
+        gap: 0.45rem !important;
+        border-bottom: 1px solid #465158 !important;
+        padding: 0.2rem 0 0 !important;
+    }
+    [data-testid="stTabs"] button[role="tab"] {
+        min-height: 3.1rem !important;
+        padding: 0.75rem 1.15rem !important;
+        border-radius: 0.55rem 0.55rem 0 0 !important;
+        color: #d4dcdf !important;
+        font-size: 0.98rem !important;
+        font-weight: 650 !important;
+        letter-spacing: 0.005em !important;
+        background: #242a2e !important;
+        border: 1px solid #394349 !important;
+        border-bottom: 3px solid transparent !important;
+        opacity: 1 !important;
+    }
+    [data-testid="stTabs"] button[role="tab"]:hover {
+        color: #ffffff !important;
+        background: #30393e !important;
+        border-color: #526168 !important;
+    }
+    [data-testid="stTabs"] button[role="tab"][aria-selected="true"] {
+        color: #74dfca !important;
+        background: #20332f !important;
+        border-color: #3c655c !important;
+        border-bottom: 3px solid #43c8ae !important;
+    }
+    [data-testid="stTabs"] button[role="tab"] p {
+        font-size: 0.98rem !important;
+        font-weight: 650 !important;
+    }
     .block-container {
         max-width: 1800px;
         padding-top: 0.35rem !important;
