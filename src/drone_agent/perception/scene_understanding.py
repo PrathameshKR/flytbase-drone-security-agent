@@ -1,13 +1,14 @@
 """Gemini-based visual scene understanding for surveillance frames.
 
-This module proposes candidate regions only. It does not activate restricted
-zones or treat model-generated polygons as operator-confirmed geometry.
+Gemini proposes semantic scene regions. All polygons are converted from
+original-frame pixel coordinates to normalized coordinates and remain
+unconfirmed until an operator explicitly approves them.
 """
 
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from google import genai
@@ -18,24 +19,36 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from src.drone_agent.config import Settings, get_settings
 
 
+RegionLabel = Literal[
+    "parking_area",
+    "road",
+    "building",
+    "entrance",
+    "exit",
+    "footpath",
+    "open_ground",
+    "restricted_area_candidate",
+    "unknown",
+]
+
+
 class PolygonPoint(BaseModel):
     """One normalized image-coordinate polygon vertex."""
+
+    model_config = ConfigDict(extra="forbid")
 
     x: float = Field(ge=0.0, le=1.0)
     y: float = Field(ge=0.0, le=1.0)
 
 
 class SceneRegion(BaseModel):
-    """A visually identified region in normalized frame coordinates."""
+    """A semantically labelled region in normalized frame coordinates."""
 
     model_config = ConfigDict(extra="forbid")
 
-    label: str
+    label: RegionLabel
     description: str
-    polygon: list[PolygonPoint] = Field(
-        min_length=3,
-        description="Polygon vertices normalized to [0, 1] in image coordinates.",
-    )
+    polygon: list[PolygonPoint] = Field(min_length=3)
     confidence: float = Field(ge=0.0, le=1.0)
 
     @field_validator("polygon")
@@ -52,36 +65,66 @@ class SceneUnderstanding(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     scene_description: str
-    relevant_regions: list[SceneRegion] = Field(default_factory=list)
+    regions: list[SceneRegion] = Field(default_factory=list)
     uncertainty_notes: list[str] = Field(default_factory=list)
     frame_width: int = Field(ge=1)
     frame_height: int = Field(ge=1)
 
 
 SCENE_ANALYSIS_INSTRUCTIONS = """
-You are a visual scene-understanding component for a surveillance analysis agent.
+You are the visual scene-understanding component of a drone security
+surveillance analysis system. Analyze the supplied image and the operator's
+request. Report only information supported by visible evidence.
 
-Inspect the supplied image and the operator's requested area. Describe only
-what is visibly supported by the frame. Identify candidate regions that may
-match the operator's description.
+APPROVED REGION LABELS (use exactly one per region):
+- parking_area
+- road
+- building
+- entrance
+- exit
+- footpath
+- open_ground
+- restricted_area_candidate
+- unknown
 
-For each candidate region:
-- Give a short label and visual description.
-- Return polygon vertices as [x, y] integer pixel-coordinate pairs in the
-  ORIGINAL supplied image dimensions stated below. Do not use a resized,
-  rotated, landscape, or 1000-point coordinate system.
-- Use image coordinates: origin at top-left, x increases right, y increases down.
-- Keep every x between 0 and width-1 and every y between 0 and height-1.
-- Include at least three distinct vertices.
-- Estimate confidence from 0.0 to 1.0.
+TASK:
+1. Write a concise description of the visible scene.
+2. Identify visible spatial regions relevant to the operator's request.
+3. Assign each region exactly one approved label.
+4. Describe the visible evidence for each region.
+5. Estimate a polygon around each region.
+6. Record ambiguities, occlusions, perspective limitations, and uncertain
+   boundaries in uncertainty_notes.
 
-Do not invent hidden boundaries or claim that a region is legally restricted.
-If the requested region cannot be identified confidently, return no candidate
-polygon and explain what is uncertain. A single frame may not establish the
-full boundary, especially with occlusion, perspective, or camera movement.
+OUTPUT CONTRACT:
+Return ONLY one valid JSON object. Do not return Markdown, code fences,
+commentary, or text before or after the JSON. Use exactly these top-level
+keys: scene_description, regions, uncertainty_notes.
 
-All polygons are suggestions for operator review. Never state or imply that
-they are confirmed or active.
+Each item in regions MUST contain exactly these keys:
+label, description, polygon, confidence.
+
+The polygon MUST be an array of at least three distinct [x, y] pixel-coordinate
+pairs. Coordinates must refer to the ORIGINAL supplied image, not a resized
+or imagined coordinate system. The origin is the top-left corner; x increases
+to the right and y increases downward. Keep x in [0, image_width - 1] and
+y in [0, image_height - 1]. Do not return normalized coordinates. Do not
+return box_2d, bounding boxes, or [y_min, x_min, y_max, x_max] arrays.
+
+confidence must be a number between 0.0 and 1.0.
+uncertainty_notes must be an array of strings. If there are no relevant
+regions, return an empty regions array and explain why in uncertainty_notes.
+
+SAFETY AND EVIDENCE:
+- Never invent a boundary that cannot be visually supported.
+- Do not infer that an area is legally or operationally restricted merely
+  because it looks private or enclosed.
+- Use restricted_area_candidate only when the operator explicitly asks to
+  identify a possible restricted area and visible evidence supports it.
+- A single frame may not establish a complete boundary, especially with
+  occlusion, perspective, or camera movement.
+- All returned regions are suggestions for operator review, never confirmed
+  or active security zones.
 """
 
 
@@ -90,7 +133,7 @@ class SceneUnderstandingError(RuntimeError):
 
 
 class SceneUnderstandingService:
-    """Use Gemini vision to propose scene regions from a BGR or RGB frame."""
+    """Use Gemini vision to propose labelled regions from a BGR or RGB frame."""
 
     def __init__(
         self,
@@ -114,7 +157,7 @@ class SceneUnderstandingService:
         operator_request: str,
         color_order: str = "BGR",
     ) -> SceneUnderstanding:
-        """Analyze one frame and return normalized candidate polygons."""
+        """Analyze one frame and return validated, normalized candidate regions."""
         if not isinstance(frame, np.ndarray) or frame.size == 0:
             raise ValueError("frame must be a non-empty NumPy image.")
         if frame.ndim != 3 or frame.shape[2] not in (3, 4):
@@ -134,10 +177,10 @@ class SceneUnderstandingService:
 
         prompt = (
             f"{SCENE_ANALYSIS_INSTRUCTIONS}\n\n"
-            f"Operator's requested area or objective: {request}\n"
-            f"Image dimensions: width={width}, height={height}. "
-            "Polygon coordinates MUST be pixel coordinates in this original frame. "
-            "Return each vertex as a two-number array [x, y], not an object."
+            f"OPERATOR REQUEST: {request}\n"
+            f"ORIGINAL IMAGE DIMENSIONS: width={width}, height={height}.\n"
+            "Follow the output contract exactly. Polygon vertices must be "
+            "pixel-coordinate [x, y] pairs in these original dimensions."
         )
 
         try:
@@ -153,8 +196,7 @@ class SceneUnderstandingService:
                 raise SceneUnderstandingError(
                     "Gemini returned an empty scene analysis."
                 )
-            # Gemini JSON mode may return the region array directly instead
-            # of the complete object. Normalize that valid shape before validation.
+
             try:
                 payload = json.loads(output_text)
             except json.JSONDecodeError as exc:
@@ -162,73 +204,88 @@ class SceneUnderstandingService:
                     f"Gemini returned invalid JSON: {exc}"
                 ) from exc
 
-            if isinstance(payload, list):
-                payload = {
-                    "scene_description": (
-                        "Candidate regions identified from the supplied frame."
-                    ),
-                    "relevant_regions": payload,
-                    "uncertainty_notes": [
-                        "Gemini returned a region list rather than the full scene object."
-                    ],
+            if not isinstance(payload, dict):
+                raise SceneUnderstandingError(
+                    "Gemini output must be one JSON object matching the scene contract."
+                )
+
+            required_keys = {"scene_description", "regions", "uncertainty_notes"}
+            if set(payload) != required_keys:
+                missing = sorted(required_keys - set(payload))
+                unexpected = sorted(set(payload) - required_keys)
+                raise SceneUnderstandingError(
+                    f"Gemini output keys do not match the contract. "
+                    f"Missing: {missing}; unexpected: {unexpected}."
+                )
+
+            if not isinstance(payload["regions"], list):
+                raise SceneUnderstandingError("Gemini 'regions' must be a JSON array.")
+
+            normalized_regions = []
+            for index, region in enumerate(payload["regions"]):
+                if not isinstance(region, dict):
+                    raise SceneUnderstandingError(
+                        f"Region {index} must be a JSON object."
+                    )
+                expected_region_keys = {"label", "description", "polygon", "confidence"}
+                if set(region) != expected_region_keys:
+                    raise SceneUnderstandingError(
+                        f"Region {index} must contain exactly "
+                        f"{sorted(expected_region_keys)}."
+                    )
+
+                polygon = region["polygon"]
+                if not isinstance(polygon, list) or len(polygon) < 3:
+                    raise SceneUnderstandingError(
+                        f"Region {index} polygon must contain at least three vertices."
+                    )
+
+                normalized_polygon = []
+                for point_index, point in enumerate(polygon):
+                    if not isinstance(point, list) or len(point) != 2:
+                        raise SceneUnderstandingError(
+                            f"Region {index}, vertex {point_index} must be [x, y]."
+                        )
+                    x, y = point
+                    if (
+                        isinstance(x, bool) or isinstance(y, bool)
+                        or not isinstance(x, (int, float))
+                        or not isinstance(y, (int, float))
+                    ):
+                        raise SceneUnderstandingError(
+                            f"Region {index}, vertex {point_index} coordinates "
+                            "must be numeric."
+                        )
+                    if not (0 <= x < width and 0 <= y < height):
+                        raise SceneUnderstandingError(
+                            f"Region {index} returned point ({x}, {y}) outside "
+                            f"the original frame bounds ({width}x{height})."
+                        )
+                    normalized_polygon.append(
+                        {
+                            "x": float(x) / max(width - 1, 1),
+                            "y": float(y) / max(height - 1, 1),
+                        }
+                    )
+
+                normalized_regions.append(
+                    {
+                        "label": region["label"],
+                        "description": region["description"],
+                        "polygon": normalized_polygon,
+                        "confidence": region["confidence"],
+                    }
+                )
+
+            result = SceneUnderstanding.model_validate(
+                {
+                    "scene_description": payload["scene_description"],
+                    "regions": normalized_regions,
+                    "uncertainty_notes": payload["uncertainty_notes"],
                     "frame_width": width,
                     "frame_height": height,
                 }
-            elif isinstance(payload, dict):
-                # Accept Gemini's concise "regions" key as an alias for
-                # the application's canonical "relevant_regions" field.
-                if "relevant_regions" not in payload:
-                    for alias in ("regions", "box_2d"):
-                        if alias in payload:
-                            payload["relevant_regions"] = payload.pop(alias)
-                            break
-                # Discard unrelated top-level model metadata; the application
-                # validates only the fields in its own scene-understanding contract.
-                allowed_keys = {
-                    "scene_description", "relevant_regions",
-                    "uncertainty_notes", "frame_width", "frame_height"
-                }
-                payload = {key: value for key, value in payload.items() if key in allowed_keys}
-                payload.setdefault(
-                    "scene_description",
-                    "Scene regions identified from the supplied frame."
-                )
-                payload.setdefault("uncertainty_notes", [])
-                payload.setdefault("frame_width", width)
-                payload.setdefault("frame_height", height)
-            else:
-                raise SceneUnderstandingError(
-                    "Gemini returned JSON in an unsupported shape; expected an object or region list."
-                )
-
-            # Gemini returns [x, y] pixel pairs. Convert them to normalized
-            # PolygonPoint objects only after checking against the original frame.
-            regions = payload.get("relevant_regions", []) if isinstance(payload, dict) else []
-            for region in regions:
-                polygon = region.get("polygon", [])
-                normalized_polygon = []
-                for point in polygon:
-                    if not isinstance(point, (list, tuple)) or len(point) != 2:
-                        raise SceneUnderstandingError(
-                            "Gemini polygon vertices must be [x, y] pixel-coordinate pairs."
-                        )
-                    x, y = float(point[0]), float(point[1])
-                    if not (0 <= x < width and 0 <= y < height):
-                        raise SceneUnderstandingError(
-                            f"Gemini returned polygon point ({x}, {y}) outside "
-                            f"the original frame bounds ({width}x{height}). "
-                            "The candidate polygon was rejected rather than rescaled."
-                        )
-                    normalized_polygon.append(
-                        {"x": x / max(width - 1, 1), "y": y / max(height - 1, 1)}
-                    )
-                region["polygon"] = normalized_polygon
-
-            result = SceneUnderstanding.model_validate(payload)
-            if result.frame_width != width or result.frame_height != height:
-                raise SceneUnderstandingError(
-                    "Gemini returned frame dimensions that do not match the input."
-                )
+            )
             return result
         except SceneUnderstandingError:
             raise
