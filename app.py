@@ -651,22 +651,7 @@ with bar_reset:
         st.session_state.chat_history = []
         st.rerun()
 
-# Telemetry is a first-class companion input to the video stream.
-telemetry_col, telemetry_help_col = st.columns([2.0, 3.0], vertical_alignment="center")
-with telemetry_col:
-    telemetry_file = st.file_uploader(
-        "Simulated telemetry (CSV / JSON)",
-        type=["csv", "json"],
-        key="review_telemetry_upload",
-        help="Upload timestamped drone telemetry to associate with this monitoring run.",
-    )
-with telemetry_help_col:
-    st.caption(
-        "Optional companion input · timestamped position, altitude, speed, battery "
-        "and status fields can be supplied. Telemetry is currently ingested and "
-        "stored with the run; frame-level correlation is the next integration step."
-    )
-
+# Parse telemetry selected through the shared video/telemetry uploader.
 telemetry_records = []
 telemetry_error = None
 if telemetry_file is not None:
