@@ -267,6 +267,7 @@ class SceneUnderstandingService:
                     )
 
                 normalized_polygon = []
+                invalid_padding_vertex = None
                 for point_index, point in enumerate(polygon):
                     if not isinstance(point, list) or len(point) != 2:
                         raise SceneUnderstandingError(
@@ -291,17 +292,23 @@ class SceneUnderstandingService:
                         content_left <= x <= content_right
                         and content_top <= y <= content_bottom
                     ):
-                        raise SceneUnderstandingError(
-                            f"Region {index}, vertex {point_index} at ({x}, {y}) "
-                            "falls outside the valid image-content bounds; "
-                            "letterbox padding cannot be part of a scene region."
-                        )
+                        invalid_padding_vertex = (point_index, x, y)
+                        break
                     normalized_polygon.append(
                         {
                             "x": float(x) / 1000.0,
                             "y": float(y) / 1000.0,
                         }
                     )
+
+                if invalid_padding_vertex is not None:
+                    point_index, x, y = invalid_padding_vertex
+                    payload["uncertainty_notes"].append(
+                        f"Region {index} was omitted because vertex {point_index} "
+                        f"({x}, {y}) falls in letterbox padding, outside the "
+                        "valid image content."
+                    )
+                    continue
 
                 normalized_regions.append(
                     {
