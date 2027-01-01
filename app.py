@@ -185,6 +185,34 @@ st.markdown(
     [data-testid="stPopover"] > button svg {
         color: #f3f6f6 !important;
     }
+    .attachment-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.65rem;
+        max-width: 100%;
+        padding: 0.5rem 0.75rem;
+        margin: 0.15rem 0 0.45rem;
+        border: 1px solid #42494d;
+        border-radius: 0.8rem;
+        background: #252a2d;
+        color: #e9eeee;
+        font-size: 0.78rem;
+    }
+    .attachment-chip small {
+        color: #9ca7aa;
+        font-size: 0.68rem;
+    }
+    .attachment-icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 2rem;
+        height: 2rem;
+        border-radius: 0.5rem;
+        background: #354247;
+        color: #7ed8c7;
+        font-size: 1.1rem;
+    }
     [data-testid="stChatMessage"] {
         padding: 0.55rem 0.75rem;
         border-radius: 0.65rem;
@@ -554,59 +582,42 @@ with chat_col:
     if "chat_draft" not in st.session_state:
         st.session_state.chat_draft = ""
 
+    if "upload_widget_version" not in st.session_state:
+        st.session_state.upload_widget_version = 0
+    upload_key = f"chat_video_upload_{st.session_state.upload_widget_version}"
+
     plus_col, input_col, send_col = st.columns(
         [0.65, 5.2, 1.15], vertical_alignment="bottom"
     )
     with plus_col:
-        with st.popover("＋", icon=":material/add:", help="Attach a surveillance video"):
-            st.markdown("**Attach a video**")
-            uploaded_video = st.file_uploader(
-                "Choose video",
+        with st.popover("＋", icon=":material/add:", help="Attach media"):
+            st.markdown("**Add to your message**")
+            st.file_uploader(
+                "Video",
                 type=["mp4", "mov", "avi", "mkv"],
-                key="chat_video_upload",
+                key=upload_key,
                 label_visibility="collapsed",
+                help="Attach a surveillance video to analyse.",
             )
-            if uploaded_video is not None:
-                st.caption(
-                    f"{uploaded_video.name} · "
-                    f"{uploaded_video.size / (1024 * 1024):.1f} MB"
-                )
-                if st.button(
-                    "Analyse attached video",
-                    type="primary",
-                    use_container_width=True,
-                ):
-                    video_bytes = uploaded_video.getvalue()
-                    st.session_state.active_video_name = uploaded_video.name
-                    st.session_state.proposed_zones = []
-                    st.session_state.video_summary = None
-                    st.session_state.analysis_result = None
-                    st.session_state.chat_history = []
-                    try:
-                        with st.spinner("Agent is analysing the uploaded video…"):
-                            analysis = process_uploaded_video(
-                                video_bytes,
-                                Path(uploaded_video.name).suffix or ".mp4",
-                                sample_fps=int(sample_fps),
-                                max_samples=int(max_samples),
-                                enable_scene_analysis=enable_scene_analysis,
-                                scene_every=int(scene_every),
-                                operator_request=operator_request,
-                            )
-                        st.session_state.analysis_result = analysis
-                        st.session_state.video_summary = analysis["summary"]
-                        st.session_state.proposed_zones = analysis["proposed_zones"]
-                        st.session_state.analysed_video_bytes = video_bytes
-                        st.session_state.analysed_video_name = uploaded_video.name
-                        st.session_state.chat_history.append({
-                            "role": "assistant",
-                            "content": "Video analysis completed. " + analysis["summary"],
-                        })
-                        st.rerun()
-                    except Exception as exc:
-                        st.error(
-                            f"Video analysis failed: {type(exc).__name__}: {exc}"
-                        )
+
+    uploaded_video = st.session_state.get(upload_key)
+    if uploaded_video is not None:
+        attachment_col, remove_col = st.columns([8, 1], vertical_alignment="center")
+        with attachment_col:
+            st.markdown(
+                f"""
+                <div class="attachment-chip">
+                    <span class="attachment-icon">▣</span>
+                    <span><strong>{uploaded_video.name}</strong><br/>
+                    <small>Video · {uploaded_video.size / (1024 * 1024):.1f} MB</small></span>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with remove_col:
+            if st.button("×", key="remove_chat_video", help="Remove attachment"):
+                st.session_state.upload_widget_version += 1
+                st.rerun()
 
     with input_col:
         st.text_input(
@@ -620,11 +631,45 @@ with chat_col:
             "↑",
             type="primary",
             use_container_width=True,
-            disabled=not st.session_state.chat_draft.strip(),
-            help="Send message to the agent",
+            disabled=not (
+                st.session_state.chat_draft.strip() or uploaded_video is not None
+            ),
+            help="Send message or analyse attached video",
         )
 
-    if send_message:
+    if send_message and uploaded_video is not None:
+        video_bytes = uploaded_video.getvalue()
+        st.session_state.active_video_name = uploaded_video.name
+        st.session_state.proposed_zones = []
+        st.session_state.video_summary = None
+        st.session_state.analysis_result = None
+        st.session_state.chat_history = []
+        try:
+            with st.spinner("Agent is analysing the attached video…"):
+                analysis = process_uploaded_video(
+                    video_bytes,
+                    Path(uploaded_video.name).suffix or ".mp4",
+                    sample_fps=int(sample_fps),
+                    max_samples=int(max_samples),
+                    enable_scene_analysis=enable_scene_analysis,
+                    scene_every=int(scene_every),
+                    operator_request=operator_request,
+                )
+            st.session_state.analysis_result = analysis
+            st.session_state.video_summary = analysis["summary"]
+            st.session_state.proposed_zones = analysis["proposed_zones"]
+            st.session_state.analysed_video_bytes = video_bytes
+            st.session_state.analysed_video_name = uploaded_video.name
+            st.session_state.chat_history.append({
+                "role": "assistant",
+                "content": "Video analysis completed. " + analysis["summary"],
+            })
+            st.session_state.upload_widget_version += 1
+            st.rerun()
+        except Exception as exc:
+            st.error(f"Video analysis failed: {type(exc).__name__}: {exc}")
+
+    elif send_message:
         operator_message = st.session_state.chat_draft.strip()
         st.session_state.chat_history.append({
             "role": "user", "content": operator_message
