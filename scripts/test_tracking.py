@@ -1,4 +1,4 @@
-"""Run standard YOLO + ByteTrack on a video sampled at a fixed interval."""
+"""Run YOLO + ByteTrack on sampled frames and save JSON plus an annotated clip."""
 
 from __future__ import annotations
 
@@ -16,6 +16,46 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from src.drone_agent.config import get_settings
 from src.drone_agent.perception.detectors import YOLODetector
 from src.drone_agent.perception.tracking import YOLOTrackingSession
+
+
+def annotate_frame(frame, detections: list[dict], frame_number: int):
+    """Draw detection boxes, categories, and tracker IDs on a frame."""
+    annotated = frame.copy()
+    for detection in detections:
+        x1, y1, x2, y2 = (
+            int(round(value)) for value in detection["bbox_xyxy"]
+        )
+        track_id = detection.get("track_id")
+        track_label = f"ID {track_id}" if track_id is not None else "ID pending"
+        label = (
+            f"{detection['category']} | {track_label} | "
+            f"{detection['confidence']:.2f}"
+        )
+
+        cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 220, 0), 2)
+        text_y = max(y1 - 8, 20)
+        cv2.putText(
+            annotated,
+            label,
+            (x1, text_y),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.55,
+            (0, 220, 0),
+            2,
+            cv2.LINE_AA,
+        )
+
+    cv2.putText(
+        annotated,
+        f"Sample frame: {frame_number}",
+        (12, 28),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.7,
+        (0, 255, 255),
+        2,
+        cv2.LINE_AA,
+    )
+    return annotated
 
 
 def main() -> None:
@@ -38,7 +78,12 @@ def main() -> None:
     parser.add_argument(
         "--output",
         default="outputs/tracking_results.json",
-        help="JSON output path (default: outputs/tracking_results.json).",
+        help="JSON output path.",
+    )
+    parser.add_argument(
+        "--annotated-output",
+        default="outputs/tracking_annotated.mp4",
+        help="Annotated sampled-video output path.",
     )
     args = parser.parse_args()
 
@@ -71,8 +116,10 @@ def main() -> None:
     total_frames = int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
     video_start_time = datetime.now(timezone.utc)
     frame_results = []
-    processed = 0
     source_frame_indices = []
+    writer = None
+    annotated_path = Path(args.annotated_output)
+    processed = 0
 
     try:
         while processed < args.max_samples:
@@ -81,7 +128,6 @@ def main() -> None:
             if total_frames and target_frame >= total_frames:
                 break
 
-            # Seek to the source frame corresponding to each sampling instant.
             capture.set(cv2.CAP_PROP_POS_FRAMES, target_frame)
             ok, frame = capture.read()
             if not ok:
@@ -95,8 +141,26 @@ def main() -> None:
             )
             frame_results.append(result)
             source_frame_indices.append(target_frame)
-            processed += 1
 
+            annotated = annotate_frame(frame, result["detections"], target_frame)
+            if writer is None:
+                annotated_path.parent.mkdir(parents=True, exist_ok=True)
+                height, width = annotated.shape[:2]
+                output_fps = 1.0 / args.sample_interval
+                fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+                writer = cv2.VideoWriter(
+                    str(annotated_path),
+                    fourcc,
+                    output_fps,
+                    (width, height),
+                )
+                if not writer.isOpened():
+                    raise RuntimeError(
+                        f"Could not create annotated video: {annotated_path}"
+                    )
+            writer.write(annotated)
+
+            processed += 1
             print(
                 f"Sample {processed}: source frame {target_frame}; "
                 f"detections={result['detection_count']}; "
@@ -104,6 +168,8 @@ def main() -> None:
             )
     finally:
         capture.release()
+        if writer is not None:
+            writer.release()
 
     tracks: dict[str, dict] = {}
     for frame_result in frame_results:
@@ -148,6 +214,8 @@ def main() -> None:
     print(f"Frames processed: {processed}")
     print(f"Unique track IDs: {len(tracks)}")
     print(f"JSON results: {output_path.resolve()}")
+    if writer is not None:
+        print(f"Annotated video: {annotated_path.resolve()}")
 
 
 if __name__ == "__main__":
