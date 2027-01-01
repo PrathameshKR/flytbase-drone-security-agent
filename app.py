@@ -13,6 +13,7 @@ from google import genai
 from src.drone_agent.agent.tools.analytics import summarize_object_activity
 from src.drone_agent.config import get_settings
 from src.drone_agent.perception.pipeline import PerceptionPipeline
+from src.drone_agent.dashboard.store import DashboardStore
 
 st.set_page_config(
     page_title="Drone Security Analyst",
@@ -472,309 +473,305 @@ def process_uploaded_video(
     }
 
 
-st.markdown(
-    """
-    <div class="main-heading">
-        <div>
-            <div class="eyebrow">INTELLIGENCE WORKSPACE</div>
-            <h1>Drone Security Analyst</h1>
-            <div class="subheading">Understand activity. Investigate events. Monitor with confidence.</div>
-        </div>
-        <div class="system-pill"><span></span> ANALYSIS SYSTEM</div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+store = DashboardStore()
+for key, default in {
+    "current_run_id": None,
+    "run_mode": "Video",
+    "run_events": [],
+    "active_tab": "Overview",
+}.items():
+    if key not in st.session_state:
+        st.session_state[key] = default
 
 with st.sidebar:
-    st.markdown(
-        """
-        <div class="sidebar-brand">
-            <span class="brand-mark">◉</span>
-            <span>Drone Analyst</span>
-        </div>
-        """,
-        unsafe_allow_html=True,
+    st.markdown("### Drone Security Analyst")
+    st.caption("Reviewer workspace · Analysis only")
+    source_mode = st.selectbox(
+        "Input mode", ["Video", "Preset", "Custom"], index=0
     )
-    if st.button("＋  New analysis", use_container_width=True, type="primary"):
-        st.session_state.analysis_result = None
-        st.session_state.video_summary = None
-        st.session_state.proposed_zones = []
-        st.session_state.chat_history = []
-        st.session_state.active_video_name = None
-        st.rerun()
-
-    st.markdown("**WORKSPACE**")
-    st.markdown(
-        """
-        <div class="nav-item active">▣ &nbsp; Video monitoring</div>
-        <div class="nav-item">⌘ &nbsp; Security zones</div>
-        <div class="nav-item">◷ &nbsp; Security events</div>
-        """,
-        unsafe_allow_html=True,
-    )
-    st.divider()
-    st.markdown("**RECENT ANALYSIS**")
-    if st.session_state.active_video_name:
-        st.caption("◉  " + st.session_state.active_video_name)
+    st.session_state.run_mode = source_mode
+    if source_mode == "Preset":
+        preset_name = st.selectbox(
+            "Scenario preset",
+            ["Midnight Loitering", "Repeat Garage Vehicle", "Telemetry Dropout"],
+        )
+        st.info("Preset fixtures are being connected. No simulated findings are shown as real detections.")
+    elif source_mode == "Custom":
+        st.info("Custom frame injection is the next ingestion milestone.")
     else:
-        st.caption("Your analysed videos will appear here.")
+        uploaded_video = st.file_uploader(
+            "Upload surveillance video",
+            type=["mp4", "mov", "avi", "mkv"],
+            key="review_video_upload",
+        )
 
-    with st.expander("Analysis settings", expanded=True):
+    with st.expander("Ingestion and rule controls", expanded=True):
         sample_fps = st.select_slider(
-            "Sampling rate", options=[1, 2, 5, 10], value=1,
-            help="Frames analysed per second.",
+            "Sampling FPS", options=[1, 2, 5, 10], value=1
         )
         max_samples = st.number_input(
-            "Maximum sampled frames", min_value=30, max_value=18000,
-            value=900, step=30,
+            "Maximum frames", min_value=30, max_value=18000, value=900, step=30
         )
-        enable_scene_analysis = st.checkbox(
-            "Gemini scene understanding", value=True,
-            help="Gemini runs on selected keyframes, not every sampled frame.",
-        )
+        enable_scene_analysis = st.checkbox("Gemini scene understanding", value=True)
         scene_every = st.number_input(
-            "Scene interval (sampled frames)", min_value=1,
-            max_value=300, value=10, disabled=not enable_scene_analysis,
+            "Gemini interval (sampled frames)", min_value=1, max_value=300,
+            value=10, disabled=not enable_scene_analysis,
         )
         operator_request = st.text_area(
             "Scene instruction",
-            value=(
-                "Describe the visible scene, identify relevant objects, and "
-                "suggest areas that may require security monitoring."
-            ),
-            height=90, disabled=not enable_scene_analysis,
+            value="Describe the visible scene and suggest areas requiring security monitoring.",
+            height=75,
+            disabled=not enable_scene_analysis,
         )
-    st.caption("Analysis only · No drone flight commands")
-
-result = st.session_state.analysis_result
-
-# Integrated conversation and video-analysis workspace.
-chat_col, video_col = st.columns([1, 1.08], gap="medium")
-
-with chat_col:
-    st.subheader("Chat with agent")
-
-    if "chat_input_version" not in st.session_state:
-        st.session_state.chat_input_version = 0
-    chat_input_key = f"chat_draft_{st.session_state.chat_input_version}"
-    if chat_input_key not in st.session_state:
-        st.session_state[chat_input_key] = ""
-
-    chat_area = st.container(height=285, border=True)
-    with chat_area:
-        if not st.session_state.chat_history:
-            st.markdown("### Ask about this video")
-            st.caption("Choose a prompt to get started, or type your own question below.")
-
-        for chat_item in st.session_state.chat_history[-10:]:
-            with st.chat_message(chat_item["role"]):
-                st.markdown(chat_item["content"])
-
-        # Keep starter prompts visible throughout the conversation.
-        st.markdown("**Suggested prompts**")
-        suggestions = [
-            "Summarise what is happening in this video",
-            "What objects and vehicles were detected?",
-            "Which areas may need security monitoring?",
-            "Explain any unusual activity visible in the video",
-        ]
-        suggestion_cols = st.columns(2)
-        for index, suggestion in enumerate(suggestions):
-            with suggestion_cols[index % 2]:
-                if st.button(
-                    suggestion,
-                    key=f"chat_suggestion_{index}",
-                    use_container_width=True,
-                ):
-                    st.session_state[chat_input_key] = suggestion
-                    st.rerun()
-
-    if "upload_widget_version" not in st.session_state:
-        st.session_state.upload_widget_version = 0
-    upload_key = f"chat_video_upload_{st.session_state.upload_widget_version}"
-
-    plus_col, input_col, send_col = st.columns(
-        [0.65, 5.2, 1.15], vertical_alignment="bottom"
+        loitering_seconds = st.number_input(
+            "Loitering threshold (seconds)", min_value=5, max_value=600, value=30
+        )
+        alert_cooldown = st.number_input(
+            "Alert cooldown (seconds)", min_value=0, max_value=3600, value=60
+        )
+    run_clicked = st.button(
+        "Run analysis",
+        type="primary",
+        use_container_width=True,
+        disabled=(source_mode != "Video" or uploaded_video is None),
     )
-    with plus_col:
-        with st.popover("＋", icon=":material/add:", help="Attach media"):
-            st.markdown("**Add to your message**")
-            st.file_uploader(
-                "Video",
-                type=["mp4", "mov", "avi", "mkv"],
-                key=upload_key,
-                label_visibility="collapsed",
-                help="Attach a surveillance video to analyse.",
-            )
-
-    uploaded_video = st.session_state.get(upload_key)
-    if uploaded_video is not None:
-        attachment_col, remove_col = st.columns([8, 1], vertical_alignment="center")
-        with attachment_col:
-            st.markdown(
-                f"""
-                <div class="attachment-chip">
-                    <span class="attachment-icon">▣</span>
-                    <span><strong>{uploaded_video.name}</strong><br/>
-                    <small>Video · {uploaded_video.size / (1024 * 1024):.1f} MB</small></span>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-        with remove_col:
-            if st.button("×", key="remove_chat_video", help="Remove attachment"):
-                st.session_state.upload_widget_version += 1
-                st.rerun()
-
-    with input_col:
-        st.text_input(
-            "Ask a question",
-            key=chat_input_key,
-            placeholder="Message the security analysis agent…",
-            label_visibility="collapsed",
-        )
-    with send_col:
-        send_message = st.button(
-            "Analyse" if uploaded_video is not None else "Send",
-            type="primary",
-            use_container_width=True,
-            disabled=not (
-                st.session_state[chat_input_key].strip() or uploaded_video is not None
-            ),
-            help=(
-                "Analyse the attached video"
-                if uploaded_video is not None
-                else "Send message to the agent"
-            ),
-        )
-
-    if send_message and uploaded_video is not None:
-        video_bytes = uploaded_video.getvalue()
-        st.session_state.active_video_name = uploaded_video.name
-        st.session_state.proposed_zones = []
-        st.session_state.video_summary = None
-        st.session_state.analysis_result = None
+    if st.button("Reset current run", use_container_width=True):
+        for key in ("analysis_result", "video_summary", "proposed_zones",
+                    "analysed_video_bytes", "analysed_video_name", "current_run_id"):
+            st.session_state.pop(key, None)
         st.session_state.chat_history = []
-        try:
-            with chat_area:
-                with st.chat_message("assistant"):
-                    st.markdown("**Analysing the attached video**")
-                    st.caption(
-                        f"Processing {uploaded_video.name}. "
-                        "I'll post the results here when analysis is complete."
-                    )
-                    with st.spinner("Agent is analysing the attached video…"):
-                        analysis = process_uploaded_video(
-                            video_bytes,
-                            Path(uploaded_video.name).suffix or ".mp4",
-                            sample_fps=int(sample_fps),
-                            max_samples=int(max_samples),
-                            enable_scene_analysis=enable_scene_analysis,
-                            scene_every=int(scene_every),
-                            operator_request=operator_request,
-                        )
-            st.session_state.analysis_result = analysis
-            st.session_state.video_summary = analysis["summary"]
-            st.session_state.proposed_zones = analysis["proposed_zones"]
-            st.session_state.analysed_video_bytes = video_bytes
-            st.session_state.analysed_video_name = uploaded_video.name
-            st.session_state.chat_history.append({
-                "role": "assistant",
-                "content": "Video analysis completed. " + analysis["summary"],
-            })
-            st.session_state.upload_widget_version += 1
-            st.rerun()
-        except Exception as exc:
-            st.error(f"Video analysis failed: {type(exc).__name__}: {exc}")
+        st.rerun()
+    st.caption("No drone flight commands are issued.")
 
-    elif send_message:
-        operator_message = st.session_state[chat_input_key].strip()
-        st.session_state.chat_history.append({
-            "role": "user", "content": operator_message
-        })
-        st.session_state.chat_input_version += 1
-        try:
-            with st.spinner("Agent is thinking…"):
-                answer = answer_operator_message(
-                    operator_message, st.session_state.analysis_result
-                )
-            st.session_state.chat_history.append({
-                "role": "assistant", "content": answer
+# Header and run identity.
+current_run = (
+    store.get_run(st.session_state.current_run_id)
+    if st.session_state.current_run_id else None
+)
+run_label = st.session_state.current_run_id or "Not started"
+settings = get_settings()
+model_label = getattr(settings, "gemini_model", None) or "Gemini not configured"
+st.markdown(
+    f"""<div class="main-heading">
+      <div><div class="eyebrow">SECURITY OPERATIONS · REVIEWER DEMO</div>
+      <h1>Drone Security Analyst</h1>
+      <div class="subheading">Evidence-led video monitoring and investigation</div></div>
+      <div class="system-pill"><span></span> {source_mode.upper()} · {model_label} · {run_label}</div>
+    </div>""",
+    unsafe_allow_html=True,
+)
+
+if run_clicked and uploaded_video is not None:
+    run_id = store.create_run(
+        source_mode="video",
+        source_name=uploaded_video.name,
+        model_name=model_label,
+        metadata={"sample_fps": sample_fps, "max_frames": int(max_samples)},
+    )
+    st.session_state.current_run_id = run_id
+    store.add_event(run_id, "video_uploaded", f"Uploaded {uploaded_video.name}")
+    try:
+        with st.status("Agent is analysing the video…", expanded=True) as status_box:
+            analysis = process_uploaded_video(
+                uploaded_video.getvalue(),
+                Path(uploaded_video.name).suffix or ".mp4",
+                sample_fps=int(sample_fps),
+                max_samples=int(max_samples),
+                enable_scene_analysis=enable_scene_analysis,
+                scene_every=int(scene_every),
+                operator_request=operator_request,
+            )
+            status_box.update(label="Video analysis completed", state="complete")
+        st.session_state.analysis_result = analysis
+        st.session_state.video_summary = analysis["summary"]
+        st.session_state.active_video_name = uploaded_video.name
+        st.session_state.analysed_video_bytes = uploaded_video.getvalue()
+        st.session_state.analysed_video_name = uploaded_video.name
+        st.session_state.proposed_zones = analysis["proposed_zones"]
+        for frame in analysis.get("frame_results", []):
+            detections = frame.get("object_perception", {}).get("detections", [])
+            store.add_frame(run_id, {
+                "frame_id": frame["frame_id"],
+                "timestamp": frame["timestamp"],
+                "caption": ", ".join(sorted({d.get("category", "object") for d in detections})),
+                "entities": [
+                    {"category": d.get("category"), "track_id": d.get("track_id")}
+                    for d in detections
+                ],
+                "extraction": frame,
             })
+        store.complete_run(
+            run_id, summary=analysis["summary"],
+            metadata={"frames_processed": analysis["frames_processed"],
+                      "analytics": analysis["analytics"]},
+        )
+        store.add_event(run_id, "analysis_completed",
+                        f"Processed {analysis['frames_processed']} sampled frames")
+        st.session_state.chat_history.append({
+            "role": "assistant", "content": "Video analysis completed. " + analysis["summary"]
+        })
+        st.rerun()
+    except Exception as exc:
+        store.fail_run(run_id, f"{type(exc).__name__}: {exc}")
+        store.add_event(run_id, "analysis_failed", str(exc), severity="high")
+        st.error(f"Analysis failed: {type(exc).__name__}: {exc}")
+
+analysis = st.session_state.get("analysis_result")
+run_id = st.session_state.get("current_run_id")
+run_row = store.get_run(run_id) if run_id else None
+summary = (analysis or {}).get("summary") or (run_row or {}).get("summary")
+if summary:
+    st.info("**Monitoring summary**  " + summary)
+else:
+    st.info("**Ready for review**  Upload a video or select a scenario preset to begin. A completed evidence-backed demo run will be added as the next milestone.")
+
+analytics = (analysis or {}).get("analytics", {})
+frames_count = (analysis or {}).get("frames_processed", 0)
+entities_count = analytics.get("unique_object_count", 0)
+alerts = store.list_alerts(run_id) if run_id else []
+events = store.list_events(run_id) if run_id else []
+kpi_cols = st.columns(5)
+kpi_cols[0].metric("Frames indexed", frames_count)
+kpi_cols[1].metric("Active / high alerts", sum(not a["acknowledged"] for a in alerts))
+kpi_cols[2].metric("Unique entities", entities_count)
+kpi_cols[3].metric("Motion-skipped", "—")
+kpi_cols[4].metric("LLM calls", len((analysis or {}).get("scene_records", [])))
+
+overview_tab, index_tab, qa_tab, trace_tab = st.tabs(
+    ["Overview", "Frame Index", "Analyst Q&A", "Run Trace & Tests"]
+)
+
+with overview_tab:
+    alert_col, activity_col = st.columns([1, 1], gap="large")
+    with alert_col:
+        st.subheader("Alerts")
+        if alerts:
+            for alert in alerts:
+                sev = alert["severity"].upper()
+                badge = "🔴" if sev in ("HIGH", "CRITICAL") else "🟠" if sev == "MEDIUM" else "🔵"
+                st.markdown(f"{badge} **{sev}** · {alert['timestamp']} · {alert.get('zone') or 'Zone unspecified'}")
+                st.write(alert["reason"])
+                if not alert["acknowledged"] and st.button("Acknowledge", key=f"ack_{alert['alert_id']}"):
+                    store.acknowledge_alert(alert["alert_id"])
+                    st.rerun()
+        else:
+            st.caption("No rule-triggered alerts have been persisted for this run.")
+    with activity_col:
+        st.subheader("Activity logs")
+        if events:
+            for event in events:
+                st.caption(f"{event['timestamp']} · {event['event_type']}")
+                st.write(event["message"])
+        elif analysis:
+            st.caption("Frame observations are available in the index. Behaviour alerts require confirmed zones.")
+        else:
+            st.caption("Run activity will appear here.")
+    st.subheader("Entity ledger")
+    objects = analytics.get("objects", [])
+    if objects:
+        import pandas as pd
+        entity_rows = [{
+            "entity_key": item["track_id"],
+            "category": item["category"],
+            "visits": 1,
+            "first_seen": item["first_seen"],
+            "last_seen": item["last_seen"],
+            "observations": item["observation_count"],
+        } for item in objects]
+        st.dataframe(pd.DataFrame(entity_rows), use_container_width=True, hide_index=True)
+        st.caption("Track IDs are scoped to this video run; they are not cross-video identities.")
+    else:
+        st.caption("No tracked entities indexed yet.")
+    if st.session_state.get("analysed_video_bytes"):
+        with st.expander("Analysed video preview"):
+            st.video(st.session_state.analysed_video_bytes, width=260)
+
+with index_tab:
+    st.subheader("Evidence frame index")
+    if analysis:
+        import pandas as pd
+        frame_rows = []
+        for frame in analysis.get("frame_results", []):
+            detections = frame.get("object_perception", {}).get("detections", [])
+            frame_rows.append({
+                "frame_id": frame["frame_id"],
+                "timestamp": str(frame["timestamp"]),
+                "objects": ", ".join(sorted({d.get("category", "object") for d in detections})),
+                "detection_count": len(detections),
+                "scene": (frame.get("scene_understanding", {}).get("scene") or {}).get("scene_description", ""),
+            })
+        if frame_rows:
+            frame_df = pd.DataFrame(frame_rows)
+            search_term = st.text_input("Search entity or frame")
+            if search_term:
+                frame_df = frame_df[
+                    frame_df.astype(str).apply(
+                        lambda row: row.str.contains(search_term, case=False).any(), axis=1
+                    )
+                ]
+            selected_frame = st.selectbox("Inspect frame", frame_df["frame_id"].tolist())
+            st.dataframe(frame_df, use_container_width=True, hide_index=True)
+            selected_record = next(
+                item for item in analysis["frame_results"]
+                if item["frame_id"] == selected_frame
+            )
+            with st.expander("Raw extraction JSON"):
+                st.json(selected_record)
+        else:
+            st.caption("No frame records were returned.")
+    else:
+        st.caption("Upload and analyse a video to populate the evidence index.")
+
+with qa_tab:
+    st.subheader("Analyst Q&A")
+    starters = [
+        "What objects were detected in this video?",
+        "Summarise the visible scene.",
+        "Which findings need operator verification?",
+        "What evidence supports the current summary?",
+    ]
+    starter_cols = st.columns(4)
+    for idx, prompt_text in enumerate(starters):
+        if starter_cols[idx].button(prompt_text, key=f"qa_starter_{idx}"):
+            st.session_state.qa_prompt = prompt_text
+    for item in st.session_state.chat_history[-12:]:
+        with st.chat_message(item["role"]):
+            st.markdown(item["content"])
+    question = st.text_input("Ask the analyst", key="qa_prompt",
+                             placeholder="Ask about detections, frames or scene observations")
+    if st.button("Ask Gemini", type="primary", disabled=not question.strip()):
+        st.session_state.chat_history.append({"role": "user", "content": question})
+        try:
+            response_text = answer_operator_message(question, analysis)
+            st.session_state.chat_history.append({"role": "assistant", "content": response_text})
         except Exception as exc:
             st.session_state.chat_history.append({
-                "role": "assistant",
-                "content": f"Gemini chat failed: {type(exc).__name__}: {exc}",
+                "role": "assistant", "content": f"Unable to answer: {type(exc).__name__}: {exc}"
             })
         st.rerun()
+    with st.expander("Retrieved context"):
+        st.json({
+            "run_id": run_id,
+            "frames_available": frames_count,
+            "analytics": analytics,
+            "scene_records": (analysis or {}).get("scene_records", []),
+        })
 
-with video_col:
-    st.subheader("Analysed video")
-    if st.session_state.get("analysed_video_bytes"):
-        st.caption(st.session_state.get("analysed_video_name", "Processed video"))
-        st.video(st.session_state.analysed_video_bytes, width=220)
-        analysis = st.session_state.analysis_result
-        if analysis:
-            metric_a, metric_b = st.columns(2)
-            metric_a.metric(
-                "Unique objects", analysis["analytics"]["unique_object_count"]
-            )
-            metric_b.metric("Frames analysed", analysis["frames_processed"])
-            st.caption(
-                f"Duration {analysis['duration_seconds']:.1f}s · "
-                f"Sampling {analysis['sampled_fps']} FPS"
-            )
-            st.markdown("**Video summary**")
-            st.write(analysis["summary"])
+with trace_tab:
+    st.subheader("Pipeline events")
+    if events:
+        import pandas as pd
+        st.dataframe(pd.DataFrame(events), use_container_width=True, hide_index=True)
     else:
-        st.info(
-            "Your analysed video will appear here after you attach a video "
-            "in chat and run analysis."
-        )
+        st.caption("No pipeline trace events recorded yet.")
+    st.subheader("Scenario checks")
+    st.info("Executable preset checks will appear here when the deterministic scenario engine is implemented.")
+    st.caption("A test is only marked passed after its assertion executes successfully.")
 
-st.divider()
-
-# Lower workspace: zone suggestions/confirmation and live event feed.
-zones_col, events_col = st.columns([1.2, 0.8], gap="medium")
-with zones_col:
-    st.subheader("Security zones")
-    proposed_col, confirmed_col = st.columns(2)
-    with proposed_col:
-        st.markdown("**Agent-proposed zones**")
-        if st.session_state.proposed_zones:
-            for zone in st.session_state.proposed_zones[:3]:
-                st.caption(
-                    f"{zone['name']} · confidence {zone['confidence']:.2f} · "
-                    f"{len(zone['polygon'])} vertices"
-                )
-        else:
-            st.caption("No proposals yet.")
-    with confirmed_col:
-        st.markdown("**Confirmed zones**")
-        if st.session_state.confirmed_zones:
-            for zone in st.session_state.confirmed_zones[:3]:
-                st.caption(zone["name"])
-        else:
-            st.caption("No active zones.")
-    st.caption(
-        "Proposals are not active until operator confirmation. Camera movement "
-        "requires zones to be redrawn or reconfirmed."
-    )
-
-with events_col:
-    st.subheader("Security events")
-    st.caption(
-        "Live analysis for alerts: restricted-zone entry and loitering events "
-        "will appear here once zone confirmation and event processing are wired."
-    )
-
-with st.expander("Analysis architecture"):
-    st.markdown(
-        """
-        - **YOLO + ByteTrack:** object detection and persistent track IDs.
-        - **Gemini:** selected-keyframe scene understanding and region proposals.
-        - **Behaviour analysis:** rule-based entry and loitering checks (next stage).
-        - **Operator confirmation:** proposed polygons never become active automatically.
-        """
-    )
+with st.expander("Security zone proposals and operating limitations"):
+    for zone in st.session_state.get("proposed_zones", []):
+        st.markdown(f"**{zone['name']}** · confidence {zone['confidence']:.2f}")
+        st.caption(zone["description"])
+    if not st.session_state.get("proposed_zones"):
+        st.caption("No Gemini zone proposals are available.")
+    st.warning("Proposed polygons are not active zones. Operators must confirm them. Camera movement requires zones to be redrawn or reconfirmed.")
