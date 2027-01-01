@@ -576,6 +576,16 @@ st.markdown(
     [data-testid="stFileUploaderDropzone"] small {
         display: none !important;
     }
+    [data-testid="stFileUploaderDropzone"]::after {
+        content: "One upload control · Supports video, telemetry CSV/JSON, or both";
+        display: block;
+        color: #b8c0c4;
+        font-size: 0.82rem;
+        line-height: 1.25;
+        margin-left: 0.8rem;
+        white-space: nowrap;
+        align-self: center;
+    }
     [data-testid="stPopoverBody"] {
         width: min(760px, 88vw) !important;
         max-width: 88vw !important;
@@ -622,7 +632,6 @@ with bar_upload:
          if Path(item.name).suffix.lower() in (".csv", ".json")),
         None,
     )
-    st.caption("One upload control · Supports video, telemetry CSV/JSON, or both.")
 with bar_run:
     run_clicked = st.button(
         "▶ Run analysis",
