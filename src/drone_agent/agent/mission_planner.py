@@ -70,7 +70,7 @@ class MissionPlan(BaseModel):
     target_objects: list[str] = Field(default_factory=list)
     target_attributes: list[str] = Field(default_factory=list)
     time_window: str | None = None
-    steps: list[MissionStep] = Field(min_length=1, max_length=10)
+    steps: list[MissionStep] = Field(default_factory=list, max_length=10)
     alert_conditions: list[AlertCondition] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
     clarifying_questions: list[str] = Field(default_factory=list)
@@ -99,8 +99,13 @@ Rules:
 - Order steps logically and use depends_on only for real prerequisites.
 - Put only tool configuration in step parameters. Do not invent runtime sensor values or add check_* flags; the application injects trusted telemetry/context at preparation time.
 - Do not invent detections, telemetry, locations, timestamps, or past events.
-- Put missing information in clarifying_questions and uncertain interpretations
-  in assumptions.
+- If an essential detail is missing or the request has multiple materially
+  different interpretations, ask a concise, context-specific question in
+  clarifying_questions. In that case return an empty steps list: do not guess,
+  create a provisional execution step, or execute anything.
+- If clarification is not required, return an empty clarifying_questions list
+  and provide the smallest useful executable plan.
+- Put uncertain but non-blocking interpretations in assumptions.
 - Create alert_conditions only when the operator requests monitoring or alerts,
   or when they are clearly necessary to the stated goal.
 - Set approval_required when the request implies an external or consequential
