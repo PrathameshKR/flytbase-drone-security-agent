@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import csv
+import io
+import json
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -515,6 +518,22 @@ alert_cooldown = 60
 st.markdown(
     """
     <style>
+    /* Match the upload control height to the adjacent action buttons. */
+    [data-testid="stFileUploaderDropzone"] {
+        min-height: 60px !important;
+        height: 60px !important;
+        padding: 0.35rem 0.65rem !important;
+        display: flex !important;
+        align-items: center !important;
+    }
+    [data-testid="stFileUploaderDropzone"] > div {
+        flex-direction: row !important;
+        align-items: center !important;
+        gap: 0.6rem !important;
+    }
+    [data-testid="stFileUploaderDropzone"] small {
+        display: none !important;
+    }
     [data-testid="stPopoverBody"] {
         width: min(760px, 88vw) !important;
         max-width: 88vw !important;
@@ -617,10 +636,54 @@ with bar_reset:
         for key in (
             "analysis_result", "video_summary", "proposed_zones",
             "analysed_video_bytes", "analysed_video_name", "current_run_id",
+            "telemetry_records", "telemetry_file_name",
         ):
             st.session_state.pop(key, None)
         st.session_state.chat_history = []
         st.rerun()
+
+# Telemetry is a first-class companion input to the video stream.
+telemetry_col, telemetry_help_col = st.columns([2.0, 3.0], vertical_alignment="center")
+with telemetry_col:
+    telemetry_file = st.file_uploader(
+        "Simulated telemetry (CSV / JSON)",
+        type=["csv", "json"],
+        key="review_telemetry_upload",
+        help="Upload timestamped drone telemetry to associate with this monitoring run.",
+    )
+with telemetry_help_col:
+    st.caption(
+        "Optional companion input · timestamped position, altitude, speed, battery "
+        "and status fields can be supplied. Telemetry is currently ingested and "
+        "stored with the run; frame-level correlation is the next integration step."
+    )
+
+telemetry_records = []
+telemetry_error = None
+if telemetry_file is not None:
+    try:
+        telemetry_text = telemetry_file.getvalue().decode("utf-8-sig")
+        if telemetry_file.name.lower().endswith(".csv"):
+            telemetry_records = list(csv.DictReader(io.StringIO(telemetry_text)))
+        else:
+            payload = json.loads(telemetry_text)
+            if isinstance(payload, list):
+                telemetry_records = payload
+            elif isinstance(payload, dict):
+                telemetry_records = payload.get("telemetry", payload.get("records", []))
+            else:
+                raise ValueError("JSON must contain a list or an object with 'telemetry'/'records'.")
+        if not isinstance(telemetry_records, list) or not all(
+            isinstance(item, dict) for item in telemetry_records
+        ):
+            raise ValueError("Telemetry must be a list of record objects.")
+        if not telemetry_records:
+            raise ValueError("The telemetry file contains no records.")
+        st.success(f"Loaded {len(telemetry_records):,} telemetry records from {telemetry_file.name}.")
+    except Exception as exc:
+        telemetry_error = f"{type(exc).__name__}: {exc}"
+        telemetry_records = []
+        st.error(f"Could not read telemetry file: {telemetry_error}")
 
 st.divider()
 workspace_col = st.container()
@@ -644,14 +707,31 @@ with workspace_col:
     )
     
     if run_clicked and uploaded_video is not None:
+        if telemetry_error:
+            st.error("Fix the telemetry input before starting this run.")
+            st.stop()
         run_id = store.create_run(
-            source_mode="video",
+            source_mode="video_with_telemetry" if telemetry_records else "video",
             source_name=uploaded_video.name,
             model_name=model_label,
-            metadata={"sample_fps": sample_fps, "max_frames": int(max_samples)},
+            metadata={
+                "sample_fps": sample_fps,
+                "max_frames": int(max_samples),
+                "telemetry_file": telemetry_file.name if telemetry_file else None,
+                "telemetry_records": telemetry_records,
+            },
         )
         st.session_state.current_run_id = run_id
         store.add_event(run_id, "video_uploaded", f"Uploaded {uploaded_video.name}")
+        if telemetry_records:
+            st.session_state.telemetry_records = telemetry_records
+            st.session_state.telemetry_file_name = telemetry_file.name
+            store.add_event(
+                run_id,
+                "telemetry_ingested",
+                f"Loaded {len(telemetry_records)} telemetry records from {telemetry_file.name}",
+                details={"record_count": len(telemetry_records), "file_name": telemetry_file.name},
+            )
         try:
             with st.status("Agent is analysing the video…", expanded=True) as status_box:
                 analysis = process_uploaded_video(
@@ -684,8 +764,13 @@ with workspace_col:
                 })
             store.complete_run(
                 run_id, summary=analysis["summary"],
-                metadata={"frames_processed": analysis["frames_processed"],
-                          "analytics": analysis["analytics"]},
+                metadata={
+                    "frames_processed": analysis["frames_processed"],
+                    "analytics": analysis["analytics"],
+                    "telemetry_file": telemetry_file.name if telemetry_records else None,
+                    "telemetry_record_count": len(telemetry_records),
+                    "telemetry_records": telemetry_records,
+                },
             )
             store.add_event(run_id, "analysis_completed",
                             f"Processed {analysis['frames_processed']} sampled frames")
