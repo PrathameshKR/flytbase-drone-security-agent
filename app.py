@@ -520,8 +520,8 @@ st.markdown(
     <style>
     /* Match the upload control height to the adjacent action buttons. */
     [data-testid="stFileUploaderDropzone"] {
-        min-height: 60px !important;
-        height: 60px !important;
+        min-height: 52px !important;
+        height: 52px !important;
         padding: 0.35rem 0.65rem !important;
         display: flex !important;
         align-items: center !important;
@@ -567,6 +567,7 @@ with bar_upload:
         type=["mp4", "mov", "avi", "mkv", "csv", "json"],
         accept_multiple_files=True,
         key="review_multi_input_upload",
+        label_visibility="collapsed",
         help="Use this single upload control for video, telemetry CSV/JSON, or both.",
     )
     uploaded_video = next(
@@ -585,7 +586,13 @@ with bar_run:
         "▶ Run analysis",
         type="primary",
         use_container_width=True,
-        disabled=(not uploaded_files and source_mode not in ("Preset", "Custom")) or source_mode in ("Preset", "Custom"),
+        disabled=(
+            source_mode in ("Preset", "Custom")
+            or (source_mode == "Video" and uploaded_video is None)
+            or (source_mode == "Telemetry" and telemetry_file is None)
+            or (source_mode == "Video + Telemetry" and (uploaded_video is None or telemetry_file is None))
+            or (source_mode == "Auto-detect" and not uploaded_files)
+        ),
     )
 
 with bar_config:
