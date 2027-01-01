@@ -177,8 +177,18 @@ class SceneUnderstandingService:
             elif isinstance(payload, dict):
                 # Accept Gemini's concise "regions" key as an alias for
                 # the application's canonical "relevant_regions" field.
-                if "relevant_regions" not in payload and "regions" in payload:
-                    payload["relevant_regions"] = payload.pop("regions")
+                if "relevant_regions" not in payload:
+                    for alias in ("regions", "box_2d"):
+                        if alias in payload:
+                            payload["relevant_regions"] = payload.pop(alias)
+                            break
+                # Discard unrelated top-level model metadata; the application
+                # validates only the fields in its own scene-understanding contract.
+                allowed_keys = {
+                    "scene_description", "relevant_regions",
+                    "uncertainty_notes", "frame_width", "frame_height"
+                }
+                payload = {key: value for key, value in payload.items() if key in allowed_keys}
                 payload.setdefault(
                     "scene_description",
                     "Scene regions identified from the supplied frame."
