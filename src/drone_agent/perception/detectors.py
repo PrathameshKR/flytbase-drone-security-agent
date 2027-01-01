@@ -60,6 +60,7 @@ class _UltralyticsAdapter:
         self.image_size = image_size
         self.confidence_threshold = confidence_threshold
         self._model = model
+        self._model_load_ms = 0.0 if model is not None else None
 
     def _load_model(self) -> Any:
         raise NotImplementedError
@@ -68,7 +69,9 @@ class _UltralyticsAdapter:
     def model(self) -> Any:
         if self._model is None:
             try:
+                start = perf_counter()
                 self._model = self._load_model()
+                self._model_load_ms = (perf_counter() - start) * 1000
             except Exception as exc:
                 raise DetectorError(
                     f"Could not load {self.name} model "
@@ -84,6 +87,7 @@ class _UltralyticsAdapter:
         frame_id: str,
         timestamp: datetime,
         inference_ms: float,
+        model_load_ms: float,
     ) -> dict[str, Any]:
         height, width = frame.shape[:2]
         detections: list[dict[str, Any]] = []
@@ -136,6 +140,7 @@ class _UltralyticsAdapter:
             "model": self.model_path,
             "frame_id": frame_id,
             "timestamp": timestamp.isoformat(),
+            "model_load_ms": round(model_load_ms, 3),
             "inference_ms": round(inference_ms, 3),
             "detection_count": len(detections),
             "detections": detections,
@@ -154,8 +159,11 @@ class _UltralyticsAdapter:
         observed_at = timestamp or datetime.now(timezone.utc)
 
         try:
+            # Resolve lazy model loading before starting the inference timer.
+            model = self.model
+            model_load_ms = float(self._model_load_ms or 0.0)
             start = perf_counter()
-            results = self.model.predict(
+            results = model.predict(
                 source=frame,
                 imgsz=self.image_size,
                 conf=self.confidence_threshold,
@@ -173,6 +181,7 @@ class _UltralyticsAdapter:
             frame_id=frame_id,
             timestamp=observed_at,
             inference_ms=inference_ms,
+            model_load_ms=model_load_ms,
         )
 
 
@@ -277,6 +286,7 @@ class PerceptionManager:
             "results": outputs,
             "comparison": {
                 name: {
+                    "model_load_ms": output["model_load_ms"],
                     "inference_ms": output["inference_ms"],
                     "detection_count": output["detection_count"],
                 }
