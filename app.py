@@ -17,6 +17,7 @@ from src.drone_agent.agent.tools.analytics import summarize_object_activity
 from src.drone_agent.config import get_settings
 from src.drone_agent.perception.pipeline import PerceptionPipeline
 from src.drone_agent.dashboard.store import DashboardStore
+from src.drone_agent.agent.report_builder import build_investigation_report
 
 st.set_page_config(
     page_title="Drone Security Analyst",
@@ -851,18 +852,28 @@ with workspace_col:
             f"Loaded {len(telemetry_records)} telemetry records from {telemetry_file.name}",
             details={"record_count": len(telemetry_records), "file_name": telemetry_file.name},
         )
-        telemetry_summary = (
-            f"Ingested {len(telemetry_records)} simulated telemetry records "
-            f"from {telemetry_file.name}. Telemetry is stored for review; "
-            "event rules and video-frame correlation have not yet been run."
+        report = build_investigation_report(
+            run_id=telemetry_run_id,
+            telemetry_name=telemetry_file.name,
+            telemetry_records=telemetry_records,
         )
+        telemetry_summary = report.executive_summary
         store.complete_run(
             telemetry_run_id,
             summary=telemetry_summary,
-            metadata={"telemetry_file": telemetry_file.name,
-                      "telemetry_record_count": len(telemetry_records),
-                      "telemetry_records": telemetry_records},
+            metadata={
+                "telemetry_file": telemetry_file.name,
+                "telemetry_record_count": len(telemetry_records),
+                "telemetry_records": telemetry_records,
+                "investigation_report": report.model_dump(mode="json"),
+            },
         )
+        store.add_event(
+            telemetry_run_id, "report_generated",
+            "Evidence-backed telemetry investigation report generated.",
+            details={"report_id": report.report_id, "finding_count": len(report.findings)},
+        )
+        st.session_state.investigation_report = report.model_dump(mode="json")
         st.session_state.video_summary = telemetry_summary
         st.rerun()
 
@@ -929,16 +940,30 @@ with workspace_col:
                     ],
                     "extraction": frame,
                 })
+            report = build_investigation_report(
+                run_id=run_id,
+                video_name=uploaded_video.name,
+                video_analysis=analysis,
+                telemetry_name=telemetry_file.name if telemetry_records else None,
+                telemetry_records=telemetry_records,
+            )
             store.complete_run(
-                run_id, summary=analysis["summary"],
+                run_id, summary=report.executive_summary,
                 metadata={
                     "frames_processed": analysis["frames_processed"],
                     "analytics": analysis["analytics"],
                     "telemetry_file": telemetry_file.name if telemetry_records else None,
                     "telemetry_record_count": len(telemetry_records),
                     "telemetry_records": telemetry_records,
+                    "investigation_report": report.model_dump(mode="json"),
                 },
             )
+            store.add_event(
+                run_id, "report_generated",
+                "Evidence-backed investigation report generated.",
+                details={"report_id": report.report_id, "finding_count": len(report.findings)},
+            )
+            st.session_state.investigation_report = report.model_dump(mode="json")
             store.add_event(run_id, "analysis_completed",
                             f"Processed {analysis['frames_processed']} sampled frames")
             st.session_state.chat_history.append({
