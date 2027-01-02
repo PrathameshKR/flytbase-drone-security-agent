@@ -30,6 +30,17 @@ def _number(value: Any) -> float | None:
         return None
 
 
+def _normalize_telemetry_record(record: dict[str, Any]) -> dict[str, Any]:
+    """Convert CSV numeric strings while preserving unrecognised source fields."""
+    normalized = dict(record)
+    for key in ("battery_percent", "altitude_m", "speed_mps", "heading_deg", "latitude", "longitude"):
+        if key in normalized:
+            numeric = _number(normalized[key])
+            if numeric is not None:
+                normalized[key] = numeric
+    return normalized
+
+
 def build_investigation_report(
     *,
     run_id: str,
@@ -125,15 +136,16 @@ def build_investigation_report(
                     f"Telemetry record {index} was not an object and was skipped."
                 )
                 continue
+            normalized_record = _normalize_telemetry_record(record)
             result = inspect_telemetry(
-                telemetry=record,
+                telemetry=normalized_record,
                 low_battery_threshold=low_battery_threshold,
                 max_altitude_m=max_altitude_m,
                 max_speed_mps=max_speed_mps,
             )
             for item in result["findings"]:
                 field = item["field"]
-                timestamp = record.get("timestamp")
+                timestamp = normalized_record.get("timestamp")
                 evidence = [EvidenceReference(
                     telemetry_record_index=index,
                     timestamp=timestamp if timestamp else None,
