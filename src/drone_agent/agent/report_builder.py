@@ -19,6 +19,7 @@ from src.drone_agent.agent.report import (
     InvestigationStage,
 )
 from src.drone_agent.agent.tools.telemetry import inspect_telemetry
+from src.drone_agent.agent.tools.behavior import analyze_security_events
 
 
 def _number(value: Any) -> float | None:
@@ -52,6 +53,9 @@ def build_investigation_report(
     low_battery_threshold: float = 20.0,
     max_altitude_m: float | None = None,
     max_speed_mps: float | None = None,
+    confirmed_zones: list[dict[str, Any]] | None = None,
+    loitering_threshold_seconds: float = 30.0,
+    max_observation_gap_seconds: float = 5.0,
 ) -> InvestigationReport:
     """Create a report with traceable references from supplied run outputs."""
     video = video_analysis or {}
@@ -127,6 +131,79 @@ def build_investigation_report(
             status="skipped",
             summary="No video input was supplied.",
         ))
+
+    # Behaviour analysis consumes the detector's normalized bbox coordinates.
+    # These coordinates and confirmed polygons share the canonical frame space.
+    behaviour_events: list[dict[str, Any]] = []
+    behaviour_observations: list[dict[str, Any]] = []
+    confirmed_zones = confirmed_zones or []
+    for frame in frames:
+        frame_id = str(frame.get("frame_id", ""))
+        timestamp = frame.get("timestamp")
+        for detection in frame.get("object_perception", {}).get("detections", []):
+            track_id = detection.get("track_id")
+            bbox = detection.get("bbox_normalized")
+            if track_id is None or not bbox or len(bbox) != 4:
+                continue
+            try:
+                behaviour_observations.append({
+                    "frame_id": frame_id,
+                    "timestamp": timestamp,
+                    "track_id": str(track_id),
+                    "category": str(detection.get("category", "object")),
+                    "bbox_xyxy": tuple(float(value) for value in bbox),
+                    "confidence": float(detection.get("confidence", 1.0)),
+                })
+            except (TypeError, ValueError):
+                continue
+
+    if confirmed_zones and behaviour_observations:
+        behaviour_result = analyze_security_events(
+            observations=behaviour_observations,
+            restricted_zones=confirmed_zones,
+            loitering_threshold_seconds=loitering_threshold_seconds,
+            max_observation_gap_seconds=max_observation_gap_seconds,
+        )
+        behaviour_events = behaviour_result.get("events", [])
+        for event in behaviour_events:
+            event_type = event["event_type"]
+            evidence_ids = event.get("evidence_frame_ids") or ([event.get("frame_id")] if event.get("frame_id") else [])
+            evidence = [EvidenceReference(
+                frame_id=str(frame_id),
+                timestamp=event.get("timestamp") if event_type == "restricted_zone_entry" else event.get("end_timestamp"),
+                track_id=str(event.get("track_id")),
+                source="video",
+            ) for frame_id in evidence_ids if frame_id]
+            findings.append(InvestigationFinding(
+                finding_id=f"FND-{uuid4().hex[:10].upper()}",
+                title="Restricted-zone entry" if event_type == "restricted_zone_entry" else "Loitering detected",
+                category=event_type,
+                severity=event.get("severity", "high"),
+                status="needs_review",
+                description=event.get("explanation", "A rule-based behaviour condition was met."),
+                rationale=(f"Track {event.get('track_id')} ({event.get('category')}) met the configured rule for zone '{event.get('zone_name')}'. This is an automated observation requiring operator review."),
+                evidence=evidence,
+                limitations=["Zone analysis uses image-space polygons and sampled detections; it does not establish intent."],
+                recommended_follow_up="Review the linked frames and confirm the zone configuration and event context.",
+            ))
+        stages.append(InvestigationStage(
+            name="behaviour_analysis", status="completed",
+            summary=f"Evaluated {len(behaviour_observations)} tracked observations against {len(confirmed_zones)} operator-confirmed zone(s); produced {len(behaviour_events)} event(s).",
+            items_processed=len(behaviour_observations),
+        ))
+    elif not confirmed_zones:
+        stages.append(InvestigationStage(
+            name="behaviour_analysis", status="skipped",
+            summary="No operator-confirmed restricted zones were supplied. Gemini proposals were not activated.",
+            items_processed=0,
+        ))
+    else:
+        stages.append(InvestigationStage(
+            name="behaviour_analysis", status="partial",
+            summary="Confirmed zones were supplied, but no tracked observations with normalized bounding boxes were available.",
+            items_processed=0,
+        ))
+        limitations.append("Behaviour analysis could not run because usable tracked bounding-box observations were unavailable.")
 
     telemetry_findings = 0
     if telemetry:
@@ -268,7 +345,7 @@ def build_investigation_report(
             telemetry_provided=bool(telemetry),
             telemetry_name=telemetry_name,
             telemetry_records_received=len(telemetry),
-            telemetry_records_valid=len(telemetry),
+            telemetry_records_valid=sum(1 for item in telemetry if isinstance(item, dict)),
             timestamp_correlation_status=(
                 "not_attempted" if video_present and telemetry else "not_applicable"
             ),
