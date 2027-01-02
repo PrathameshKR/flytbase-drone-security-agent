@@ -733,6 +733,20 @@ with bar_run:
 
 with bar_config:
     with st.popover("⚙ Configure Run", use_container_width=True):
+        st.markdown("**Confirmed restricted zones**")
+        st.caption("Enter polygons in normalized image coordinates (0–1). Gemini proposals are never activated automatically.")
+        zone_json = st.text_area("Zone definitions (JSON)", value=json.dumps(st.session_state.get("confirmed_zones", []), indent=2), height=130, key="confirmed_zone_json_editor")
+        if st.button("Apply confirmed zones", key="apply_confirmed_zones"):
+            try:
+                parsed_zones = json.loads(zone_json or "[]")
+                if not isinstance(parsed_zones, list):
+                    raise ValueError("Zone definitions must be a JSON array.")
+                from src.drone_agent.agent.tools.behavior import RestrictedZone
+                st.session_state.confirmed_zones = [RestrictedZone.model_validate(item).model_dump(mode="json") for item in parsed_zones]
+                st.success(f"Applied {len(parsed_zones)} confirmed zone(s).")
+            except Exception as exc:
+                st.error(f"Invalid zone definitions: {exc}")
+
         st.markdown("### Run configuration")
         sampling_col, limits_col = st.columns(2)
         with sampling_col:
@@ -946,7 +960,21 @@ with workspace_col:
                 video_analysis=analysis,
                 telemetry_name=telemetry_file.name if telemetry_records else None,
                 telemetry_records=telemetry_records,
+                confirmed_zones=st.session_state.get("confirmed_zones", []),
+                loitering_threshold_seconds=loitering_seconds,
             )
+            for finding in report.findings:
+                if finding.category not in {"restricted_zone_entry", "loitering", "telemetry_threshold"}:
+                    continue
+                first_evidence = finding.evidence[0] if finding.evidence else None
+                store.add_alert(run_id, {
+                    "timestamp": first_evidence.timestamp.isoformat() if first_evidence and first_evidence.timestamp else datetime.now(timezone.utc).isoformat(),
+                    "severity": finding.severity,
+                    "zone": None,
+                    "reason": f"{finding.title}: {finding.description}",
+                    "frame_id": first_evidence.frame_id if first_evidence else None,
+                    "dedupe_key": finding.finding_id,
+                })
             store.complete_run(
                 run_id, summary=report.executive_summary,
                 metadata={
